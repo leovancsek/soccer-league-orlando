@@ -5,7 +5,7 @@ import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
 import { colors, spacing, radius } from "../theme/theme";
-import { Avatar, Button, HeaderLogo, NotificationBell, OccupancyBar } from "../components/Shared";
+import { Avatar, Button, HeaderLogo, NotificationBell, OccupancyBar, notify, confirmAction } from "../components/Shared";
 import { useFilteredUsers, UserFilters, UserRow, UserDetailModal } from "../components/AdminUsers";
 import { ROSTER_CONFIG } from "../data/seedData";
 import { useLocale } from "../i18n/LocaleContext";
@@ -45,8 +45,6 @@ export default function AdminScreen({ navigation, route }) {
   const [newExpiresAt, setNewExpiresAt] = useState("");
   const [newMaxUses, setNewMaxUses] = useState("");
   const [creatingDiscount, setCreatingDiscount] = useState(false);
-  const activeUsers = users.filter((u) => u.status === "active").length;
-  const enabledFeatures = features.filter((f) => f.enabled).length;
 
   const loadAccounts = useCallback(async () => {
     setLoadingAccounts(true);
@@ -86,17 +84,17 @@ export default function AdminScreen({ navigation, route }) {
     const code = newCode.trim().toUpperCase();
     const value = parseInt(newValue, 10);
     if (!code || !value || value <= 0) {
-      Alert.alert(t("admin.discountInvalidTitle"), t("admin.discountInvalidBody"));
+      notify(t("admin.discountInvalidTitle"), t("admin.discountInvalidBody"));
       return;
     }
     if (newType === "percent" && value > 100) {
-      Alert.alert(t("admin.discountInvalidTitle"), t("admin.discountPercentTooHigh"));
+      notify(t("admin.discountInvalidTitle"), t("admin.discountPercentTooHigh"));
       return;
     }
     const maxUses = newMaxUses.trim() ? parseInt(newMaxUses, 10) : null;
     const expiresAt = newExpiresAt.trim() ? new Date(newExpiresAt.trim()) : null;
     if (newExpiresAt.trim() && isNaN(expiresAt?.getTime())) {
-      Alert.alert(t("admin.discountInvalidTitle"), t("admin.discountInvalidDate"));
+      notify(t("admin.discountInvalidTitle"), t("admin.discountInvalidDate"));
       return;
     }
     setCreatingDiscount(true);
@@ -110,7 +108,7 @@ export default function AdminScreen({ navigation, route }) {
     });
     setCreatingDiscount(false);
     if (error) {
-      Alert.alert(t("admin.couldntCreateDiscount"), error.message);
+      notify(t("admin.couldntCreateDiscount"), error.message);
       return;
     }
     setNewCode(""); setNewValue(""); setNewExpiresAt(""); setNewMaxUses("");
@@ -121,77 +119,53 @@ export default function AdminScreen({ navigation, route }) {
     setDiscountBusyId(d.id);
     const { error } = await supabase.from("discount_codes").update({ active: !d.active }).eq("id", d.id);
     setDiscountBusyId(null);
-    if (error) Alert.alert(t("admin.couldntUpdate"), error.message);
+    if (error) notify(t("admin.couldntUpdate"), error.message);
     else loadDiscounts();
   };
 
-  const deleteDiscount = (d) => {
-    Alert.alert(t("admin.deleteDiscountTitle"), t("admin.deleteDiscountBody", d.code), [
-      { text: t("common.cancel"), style: "cancel" },
-      {
-        text: t("common.delete"),
-        style: "destructive",
-        onPress: async () => {
-          setDiscountBusyId(d.id);
-          const { error } = await supabase.from("discount_codes").delete().eq("id", d.id);
-          setDiscountBusyId(null);
-          if (error) Alert.alert(t("admin.couldntUpdate"), error.message);
-          else loadDiscounts();
-        },
-      },
-    ]);
+  const deleteDiscount = async (d) => {
+    const ok = await confirmAction(t("admin.deleteDiscountTitle"), t("admin.deleteDiscountBody", d.code), t("common.delete"), t("common.cancel"), true);
+    if (!ok) return;
+    setDiscountBusyId(d.id);
+    const { error } = await supabase.from("discount_codes").delete().eq("id", d.id);
+    setDiscountBusyId(null);
+    if (error) notify(t("admin.couldntUpdate"), error.message);
+    else loadDiscounts();
   };
 
-  const overrideWaiver = (account) => {
-    Alert.alert(
-      t("admin.overrideWaiverTitle"),
-      t("admin.overrideWaiverBody", account.name),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        {
-          text: t("common.confirm"),
-          onPress: async () => {
-            setOverridingId(account.id);
-            const { error } = await supabase.rpc("admin_accept_waiver", { target_user_id: account.id });
-            setOverridingId(null);
-            if (error) Alert.alert(t("admin.couldntUpdate"), error.message);
-            else loadAccounts();
-          },
-        },
-      ]
-    );
+  const overrideWaiver = async (account) => {
+    const ok = await confirmAction(t("admin.overrideWaiverTitle"), t("admin.overrideWaiverBody", account.name), t("common.confirm"), t("common.cancel"));
+    if (!ok) return;
+    setOverridingId(account.id);
+    const { error } = await supabase.rpc("admin_accept_waiver", { target_user_id: account.id });
+    setOverridingId(null);
+    if (error) notify(t("admin.couldntUpdate"), error.message);
+    else loadAccounts();
   };
 
   // Toggles admin/super-admin on another account. Only a super admin ever
   // sees these controls (server-side enforced too, in admin_set_role), and
   // a super admin can't edit their own row here — avoids locking yourself
   // out mid-session; use a different super admin's account for that.
-  const setRole = (account, nextIsAdmin, nextIsSuperAdmin, label) => {
-    Alert.alert(
-      t("admin.setRoleTitle", label, account.name),
-      t("admin.setRoleBody"),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        {
-          text: t("common.confirm"),
-          onPress: async () => {
-            setOverridingId(account.id);
-            const { error } = await supabase.rpc("admin_set_role", {
-              target_user_id: account.id,
-              new_is_admin: nextIsAdmin,
-              new_is_super_admin: nextIsSuperAdmin,
-            });
-            setOverridingId(null);
-            if (error) Alert.alert(t("admin.couldntUpdateRole"), error.message);
-            else loadAccounts();
-          },
-        },
-      ]
-    );
+  const setRole = async (account, nextIsAdmin, nextIsSuperAdmin, label) => {
+    const ok = await confirmAction(t("admin.setRoleTitle", label, account.name), t("admin.setRoleBody"), t("common.confirm"), t("common.cancel"));
+    if (!ok) return;
+    setOverridingId(account.id);
+    const { error } = await supabase.rpc("admin_set_role", {
+      target_user_id: account.id,
+      new_is_admin: nextIsAdmin,
+      new_is_super_admin: nextIsSuperAdmin,
+    });
+    setOverridingId(null);
+    if (error) notify(t("admin.couldntUpdateRole"), error.message);
+    else loadAccounts();
   };
 
   const promptAddPlayer = (gameId, rosterDef) => {
-    if (Platform.OS === "ios") {
+    if (Platform.OS === "web") {
+      const name = window.prompt(`${rosterDef.label}\n${t("admin.addPlayerFullName")}`);
+      if (name && name.trim()) addRosterPlayer(gameId, rosterDef.key, name.trim());
+    } else if (Platform.OS === "ios") {
       Alert.prompt(rosterDef.label, t("admin.addPlayerFullName"), (name) => {
         if (name && name.trim()) addRosterPlayer(gameId, rosterDef.key, name.trim());
       });
@@ -229,12 +203,6 @@ export default function AdminScreen({ navigation, route }) {
             </TouchableOpacity>
           ))}
         </View>
-      </View>
-
-      <View style={styles.statsRow}>
-        <StatBox n={games.length} l={t("admin.statTotalGames")} />
-        <StatBox n={activeUsers} l={t("admin.statActiveUsers")} />
-        <StatBox n={`${enabledFeatures}/${features.length}`} l={t("admin.statFeaturesOn")} />
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
@@ -318,10 +286,9 @@ export default function AdminScreen({ navigation, route }) {
                         title={t("common.delete")}
                         variant="danger"
                         style={{ flex: 1, paddingVertical: 9 }}
-                        onPress={() => Alert.alert(t("admin.deleteListingTitle"), t("admin.deleteListingBody", g.title), [
-                          { text: t("common.cancel"), style: "cancel" },
-                          { text: t("common.delete"), style: "destructive", onPress: () => deleteGame(g.id) },
-                        ])}
+                        onPress={async () => {
+                          if (await confirmAction(t("admin.deleteListingTitle"), t("admin.deleteListingBody", g.title), t("common.delete"), t("common.cancel"), true)) deleteGame(g.id);
+                        }}
                       />
                     </View>
                   </View>
@@ -635,7 +602,7 @@ export default function AdminScreen({ navigation, route }) {
                 setSavingWa(true);
                 const result = await setWhatsappGroupUrl(waInput.trim() || null);
                 setSavingWa(false);
-                if (result.error) Alert.alert(t("admin.couldntUpdate"), result.error);
+                if (result.error) notify(t("admin.couldntUpdate"), result.error);
               }}
             />
           </View>
@@ -656,15 +623,6 @@ export default function AdminScreen({ navigation, route }) {
   );
 }
 
-function StatBox({ n, l }) {
-  return (
-    <View style={styles.statBox}>
-      <Text style={styles.statN}>{n}</Text>
-      <Text style={styles.statL}>{l}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.chalk },
   header: { backgroundColor: colors.pitch, padding: spacing.lg },
@@ -676,10 +634,6 @@ const styles = StyleSheet.create({
   segBtnActive: { backgroundColor: colors.lime },
   segText: { fontSize: 12.5, fontWeight: "700", color: "#C9D6F5" },
   segTextActive: { color: colors.pitch },
-  statsRow: { flexDirection: "row", gap: 10, paddingHorizontal: spacing.lg, paddingTop: 14 },
-  statBox: { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, alignItems: "center" },
-  statN: { fontWeight: "700", fontSize: 19, color: colors.turf },
-  statL: { fontSize: 9.5, color: colors.slate, textTransform: "uppercase", marginTop: 2 },
   unreadDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.turf },
   gameCard: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 14, marginHorizontal: spacing.lg, marginTop: 14, overflow: "hidden" },
   gameImg: { width: "100%", height: 110 },

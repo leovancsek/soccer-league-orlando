@@ -7,7 +7,7 @@ import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
 import { colors, spacing, radius } from "../theme/theme";
-import { Button } from "../components/Shared";
+import { Button, notify } from "../components/Shared";
 import { useLocale } from "../i18n/LocaleContext";
 import { VENUES } from "../data/seedData";
 
@@ -57,10 +57,21 @@ function formatGameDate(d) {
 // Existing games only store a "Weekday, Mon DD" string with no year, so
 // this is a best-effort parse (assumes the current year) — good enough to
 // pre-fill the picker when editing; if it fails we just default to today.
-function parseExistingDate(dateStr) {
+// Prefer the game's real timestamp: the "Sun, Jan 4" label has no year, and
+// assuming the current year moved January games into the past when an admin
+// edited them in December (that's what hid game #12).
+function parseExistingDate(dateStr, startsAt) {
+  if (startsAt) {
+    const d = new Date(startsAt);
+    if (!isNaN(d.getTime())) return d;
+  }
   if (!dateStr) return new Date();
-  const parsed = new Date(`${dateStr.split(",")[1]?.trim()}, ${new Date().getFullYear()}`);
-  return isNaN(parsed.getTime()) ? new Date() : parsed;
+  const now = new Date();
+  const parsed = new Date(`${dateStr.split(",")[1]?.trim()}, ${now.getFullYear()}`);
+  if (isNaN(parsed.getTime())) return now;
+  // No year in the label: a date more than ~2 months back means next year.
+  if (now - parsed > 60 * 24 * 3600 * 1000) parsed.setFullYear(parsed.getFullYear() + 1);
+  return parsed;
 }
 
 // Formats a Date's time as "7:00 PM" — independent of device locale, since
@@ -98,6 +109,32 @@ function parseExistingTime(timeStr) {
   return fallback;
 }
 
+// --- Web-only date/time inputs ---------------------------------------------
+// @react-native-community/datetimepicker renders nothing on web, so the admin
+// portal uses the browser's native <input type="date|time"> instead.
+const pad2 = (n) => String(n).padStart(2, "0");
+const toDateInput = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const toTimeInput = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function fromDateInput(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], 12, 0, 0) : null;
+}
+function fromTimeInput(v) {
+  const m = /^(\d{2}):(\d{2})/.exec(v || "");
+  if (!m) return null;
+  const d = new Date();
+  d.setHours(+m[1], +m[2], 0, 0);
+  return d;
+}
+function WebInput({ type, value, onChange }) {
+  return React.createElement("input", {
+    type,
+    value,
+    onChange: (e) => onChange(e.target.value),
+    style: { flex: 1, padding: 10, fontSize: 14, borderRadius: 10, border: `1px solid ${colors.line}`, color: colors.ink, background: "#fff" },
+  });
+}
+
 export default function GameFormScreen({ route, navigation }) {
   const { t } = useLocale();
   const { gameId } = route.params || {};
@@ -118,9 +155,9 @@ export default function GameFormScreen({ route, navigation }) {
   const existingKnownVenue = VENUES.find((v) => v.name === existing?.venue) || null;
   const [knownVenue, setKnownVenue] = useState(existingKnownVenue);
   const [fieldNumber, setFieldNumber] = useState(existing?.fieldNumber || "");
-  const [dateObj, setDateObj] = useState(parseExistingDate(existing?.date));
+  const [dateObj, setDateObj] = useState(parseExistingDate(existing?.date, existing?.startsAt));
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [timeObj, setTimeObj] = useState(parseExistingTime(existing?.time));
+  const [timeObj, setTimeObj] = useState(existing?.startsAt && !isNaN(new Date(existing.startsAt)) ? new Date(existing.startsAt) : parseExistingTime(existing?.time));
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [price, setPrice] = useState(existing?.price || "");
   const [slots, setSlots] = useState(String(existing?.spotsTotal || 10));
@@ -136,32 +173,25 @@ export default function GameFormScreen({ route, navigation }) {
   const [leagueFee, setLeagueFee] = useState(existing?.pricing?.leagueFee || "");
   const [subFee, setSubFee] = useState(existing?.pricing?.subFee || "");
 
-  const pickVenue = () => {
-    Alert.alert(
-      t("gameForm.venueName"),
-      undefined,
-      [
-        ...VENUES.map((v) => ({
-          text: v.name,
-          onPress: () => {
-            setKnownVenue(v);
-            setVenue(v.name);
-            setAddress(v.address);
-            setFieldNumber("1");
-          },
-        })),
-        {
-          text: t("gameForm.addNewLocation"),
-          onPress: () => {
-            setKnownVenue(null);
-            setVenue("");
-            setAddress("");
-            setFieldNumber("");
-          },
-        },
-        { text: t("common.cancel"), style: "cancel" },
-      ]
-    );
+  // Dropdown instead of a multi-button Alert: Alert buttons are a no-op on
+  // react-native-web, which left the venue unpickable in the admin portal.
+  const [showVenuePicker, setShowVenuePicker] = useState(false);
+  const NEW_VENUE = "__new_venue__";
+  const pickVenue = () => setShowVenuePicker(true);
+  const onSelectVenue = (value) => {
+    setShowVenuePicker(false);
+    const v = VENUES.find((x) => x.name === value);
+    if (v) {
+      setKnownVenue(v);
+      setVenue(v.name);
+      setAddress(v.address);
+      setFieldNumber("1");
+    } else {
+      setKnownVenue(null);
+      setVenue("");
+      setAddress("");
+      setFieldNumber("");
+    }
   };
 
   const onSelectFormat = (value) => {
@@ -183,7 +213,7 @@ export default function GameFormScreen({ route, navigation }) {
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(t("gameForm.permissionNeededTitle"), t("gameForm.permissionNeededBody"));
+      notify(t("gameForm.permissionNeededTitle"), t("gameForm.permissionNeededBody"));
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -212,7 +242,7 @@ export default function GameFormScreen({ route, navigation }) {
       const { data } = supabase.storage.from("game-images").getPublicUrl(path);
       setImage(data.publicUrl);
     } catch (err) {
-      Alert.alert(t("gameForm.couldntUploadPhotoTitle"), err.message);
+      notify(t("gameForm.couldntUploadPhotoTitle"), err.message);
     } finally {
       setUploadingImage(false);
     }
@@ -222,7 +252,7 @@ export default function GameFormScreen({ route, navigation }) {
 
   const handleSave = async () => {
     if (!title.trim() || !venue.trim()) {
-      Alert.alert(t("gameForm.missingInfoTitle"), t("gameForm.missingInfoBody"));
+      notify(t("gameForm.missingInfoTitle"), t("gameForm.missingInfoBody"));
       return;
     }
     const date = formatGameDate(dateObj);
@@ -259,7 +289,7 @@ export default function GameFormScreen({ route, navigation }) {
     });
     setSaving(false);
     if (result?.error) {
-      Alert.alert(t("gameForm.missingInfoTitle"), result.error);
+      notify(t("gameForm.missingInfoTitle"), result.error);
       return;
     }
     navigation.goBack();
@@ -363,7 +393,13 @@ export default function GameFormScreen({ route, navigation }) {
             </TouchableOpacity>
           </View>
         </View>
-        {showDatePicker && (
+        {Platform.OS === "web" && (
+          <View style={{ flexDirection: "row", gap: 10, marginTop: -8, marginBottom: 16 }}>
+            <WebInput type="date" value={toDateInput(dateObj)} onChange={(v) => { const d = fromDateInput(v); if (d) setDateObj(d); }} />
+            <WebInput type="time" value={toTimeInput(timeObj)} onChange={(v) => { const d = fromTimeInput(v); if (d) setTimeObj(d); }} />
+          </View>
+        )}
+        {showDatePicker && Platform.OS !== "web" && (
           <View style={Platform.OS === "ios" ? styles.pickerWrap : undefined}>
             <DateTimePicker
               value={dateObj}
@@ -377,7 +413,7 @@ export default function GameFormScreen({ route, navigation }) {
         {showDatePicker && Platform.OS === "ios" && (
           <Button title={t("common.done")} variant="outline" style={{ marginBottom: 16 }} onPress={() => setShowDatePicker(false)} />
         )}
-        {showTimePicker && (
+        {showTimePicker && Platform.OS !== "web" && (
           <View style={Platform.OS === "ios" ? styles.pickerWrap : undefined}>
             <DateTimePicker
               value={timeObj}
@@ -397,6 +433,13 @@ export default function GameFormScreen({ route, navigation }) {
           options={[...FORMATS.map((f) => ({ value: f, label: f })), { value: CUSTOM_FORMAT, label: t("gameForm.customFormatOption") }]}
           onSelect={onSelectFormat}
           onClose={() => setShowFormatPicker(false)}
+        />
+        <DropdownModal
+          visible={showVenuePicker}
+          title={t("gameForm.venueName")}
+          options={[...VENUES.map((v) => ({ value: v.name, label: v.name })), { value: NEW_VENUE, label: t("gameForm.addNewLocation") }]}
+          onSelect={onSelectVenue}
+          onClose={() => setShowVenuePicker(false)}
         />
         <DropdownModal
           visible={showFieldNumberPicker}

@@ -82,8 +82,6 @@ export const initialFeatures = [
   { id: "tournaments", icon: "🏆", name: "Tournaments", desc: "Allow organizers to publish tournament brackets.", enabled: true },
   { id: "messaging", icon: "💬", name: "Messaging", desc: "In-app chat between players and organizers.", enabled: true },
   { id: "ratings", icon: "⭐", name: "Player Ratings", desc: "Show skill ratings and post-game reviews.", enabled: true },
-  { id: "payments", icon: "💳", name: "In-App Payments", desc: "Charge cards at checkout instead of pay-on-site.", enabled: false },
-  { id: "waitlist", icon: "⏳", name: "Waitlists", desc: "Let players join a waitlist when a game is full.", enabled: false },
 ];
 
 export const initialConversations = [

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, Modal, ScrollView, StyleSheet, Linking, ActivityIndicator } from "react-native";
 import { colors, spacing, radius } from "../theme/theme";
-import { Avatar, Button } from "./Shared";
+import { Avatar, Button, confirmAction } from "./Shared";
 import { useApp } from "../context/AppContext";
 import { useLocale } from "../i18n/LocaleContext";
 
@@ -181,7 +181,12 @@ export function UserDetailModal({ user, onClose }) {
               title={u.status === "active" ? t("admin.disable") : t("admin.enable")}
               variant={u.status === "active" ? "danger" : "outline"}
               style={{ marginTop: 16 }}
-              onPress={() => toggleUserStatus(u.id)}
+              onPress={async () => {
+                const label = u.status === "active" ? t("admin.disable") : t("admin.enable");
+                if (await confirmAction(`${label}: ${u.name}?`, u.status === "active" ? t("admin.disableUserBody") : "", label, t("common.cancel"), u.status === "active")) {
+                  toggleUserStatus(u.id);
+                }
+              }}
             />
             <Button title={t("common.close")} variant="ghost" style={{ marginTop: 8 }} onPress={onClose} />
           </ScrollView>

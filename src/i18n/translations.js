@@ -122,6 +122,7 @@ export const translations = {
       message: "Message",
     },
     admin: {
+      disableUserBody: "They will be signed out and blocked from logging in until re-enabled.",
       searchUsers: "Search by name, email or phone",
       roleFilter_all: "All",
       roleFilter_player: "Players",
@@ -517,6 +518,7 @@ export const translations = {
       message: "Mensaje",
     },
     admin: {
+      disableUserBody: "Se cerrará su sesión y no podrá iniciar sesión hasta que se reactive.",
       searchUsers: "Buscar por nombre, correo o teléfono",
       roleFilter_all: "Todos",
       roleFilter_player: "Jugadores",
@@ -912,6 +914,7 @@ export const translations = {
       message: "Mensagem",
     },
     admin: {
+      disableUserBody: "A pessoa será desconectada e não poderá entrar até ser reativada.",
       searchUsers: "Buscar por nome, e-mail ou telefone",
       roleFilter_all: "Todos",
       roleFilter_player: "Jogadores",
