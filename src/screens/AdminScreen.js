@@ -607,6 +607,16 @@ export default function AdminScreen({ navigation, route }) {
             />
           </View>
         )}
+        {section === "features" && isSuperAdmin && (
+          <TouchableOpacity style={styles.featureRow} onPress={() => navigation.navigate("AuditLog")}>
+            <View style={styles.featureIc}><Text style={{ fontSize: 17 }}>📜</Text></View>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ fontWeight: "700", color: colors.ink }}>{t("admin.openLogs")}</Text>
+              <Text style={{ fontSize: 12, color: colors.slate, marginTop: 2 }}>{t("admin.openLogsSub")}</Text>
+            </View>
+            <Text style={{ color: colors.slate, fontSize: 18 }}>›</Text>
+          </TouchableOpacity>
+        )}
         {section === "features" && isSuperAdmin && features.map((f) => (
           <View key={f.id} style={[styles.featureRow, !f.enabled && { opacity: 0.5 }]}>
             <View style={styles.featureIc}><Text style={{ fontSize: 17 }}>{f.icon}</Text></View>

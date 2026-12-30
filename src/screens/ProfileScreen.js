@@ -1,18 +1,16 @@
 import React, { useState } from "react";
 import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Linking } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../context/AuthContext";
 import { useLocale } from "../i18n/LocaleContext";
 import { SUPPORTED_LOCALES } from "../i18n/translations";
 import { supabase } from "../lib/supabase";
+import { takeAndUploadHeadshot } from "../lib/avatar";
 import { colors, spacing, radius } from "../theme/theme";
 import { Avatar, Button, notify } from "../components/Shared";
 
 const LANG_KEY = { en: "english", es: "spanish", pt: "portuguese" };
 
-// Support line: opens WhatsApp with a prefilled message.
-const SUPPORT_WHATSAPP = "14074590279";
 
 const POSITIONS = ["Goalkeeper", "Defender", "Midfielder", "Forward"];
 const LEVELS = ["Beginner", "Intermediate", "Advanced"];
@@ -38,11 +36,6 @@ export default function ProfileScreen() {
 
   const startEdit = () => { setForm(profile); setEmailInput(currentEmail); setEditing(true); };
 
-  const openSupport = () => {
-    const text = encodeURIComponent(t("profile.supportMessage", profile.name));
-    Linking.openURL(`https://wa.me/${SUPPORT_WHATSAPP}?text=${text}`).catch(() =>
-      notify(t("profile.supportUnavailable"), "+1 (407) 459-0279"));
-  };
 
   // Profile photos must be an actual headshot — taken live with the front
   // (selfie) camera, never picked from the library — so every player's
@@ -60,43 +53,11 @@ export default function ProfileScreen() {
   };
 
   const takeHeadshot = async () => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert(t("profile.cameraPermissionTitle"), t("profile.cameraPermissionBody"));
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ["images"],
-      cameraType: ImagePicker.CameraType.front,
-      quality: 0.7,
-      allowsEditing: true,
-      aspect: [1, 1],
-    });
-    if (result.canceled || !result.assets?.[0]) return;
-
     setUploadingAvatar(true);
-    try {
-      const uri = result.assets[0].uri;
-      const response = await fetch(uri);
-      const arrayBuffer = await response.arrayBuffer();
-      const path = `${session.user.id}/avatar.jpg`;
-
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(path, arrayBuffer, { contentType: "image/jpeg", upsert: true });
-      if (uploadError) throw uploadError;
-
-      const { data } = supabase.storage.from("avatars").getPublicUrl(path);
-      // Cache-bust so the new photo shows immediately instead of a stale CDN copy.
-      const avatar_url = `${data.publicUrl}?t=${Date.now()}`;
-
-      const { error: saveError } = await updateProfile({ avatar_url });
-      if (saveError) throw new Error(saveError);
-    } catch (err) {
-      Alert.alert(t("profile.couldntUpdatePhoto"), err.message);
-    } finally {
-      setUploadingAvatar(false);
-    }
+    const r = await takeAndUploadHeadshot(session.user.id, updateProfile);
+    setUploadingAvatar(false);
+    if (r.permissionDenied) notify(t("profile.cameraPermissionTitle"), t("profile.cameraPermissionBody"));
+    else if (r.error) notify(t("profile.couldntUpdatePhoto"), r.error);
   };
   const save = async () => {
     setSaving(true);
@@ -226,14 +187,6 @@ export default function ProfileScreen() {
               📞  {profile.phone || t("profile.noPhone")}
             </Text>
           </View>
-          <TouchableOpacity style={[styles.card, styles.supportCard]} onPress={openSupport}>
-            <Text style={{ fontSize: 22 }}>💬</Text>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={{ fontWeight: "700", color: colors.ink }}>{t("profile.support")}</Text>
-              <Text style={{ fontSize: 12, color: colors.slate, marginTop: 2 }}>{t("profile.supportSub")}</Text>
-            </View>
-            <Text style={{ color: colors.turf, fontSize: 18 }}>›</Text>
-          </TouchableOpacity>
           <View style={styles.card}>
             <Text style={styles.cardLabel}>{t("language.title")}</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
@@ -305,7 +258,6 @@ const styles = StyleSheet.create({
   statL: { color: "#C9D6F5", fontSize: 9.5, textTransform: "uppercase", marginTop: 2 },
   pad: { padding: spacing.lg },
   card: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 14, marginBottom: 12 },
-  supportCard: { flexDirection: "row", alignItems: "center" },
   cardLabel: { fontSize: 11, fontWeight: "700", color: colors.slate, textTransform: "uppercase", marginBottom: 6 },
   fieldLabel: { fontSize: 11.5, fontWeight: "700", textTransform: "uppercase", color: colors.slate, marginBottom: 6 },
   input: { backgroundColor: colors.card, borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: colors.ink },

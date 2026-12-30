@@ -14,6 +14,9 @@ import AdminScreen from "../screens/AdminScreen";
 import GameFormScreen from "../screens/GameFormScreen";
 import SignWaiverScreen from "../screens/SignWaiverScreen";
 import ProfileScreen from "../screens/ProfileScreen";
+import AuditLogScreen from "../screens/AuditLogScreen";
+import CompleteProfileScreen, { profileIsComplete } from "../screens/CompleteProfileScreen";
+import { openWhatsAppSupport } from "../lib/support";
 import LoginScreen from "../screens/auth/LoginScreen";
 import RegisterScreen from "../screens/auth/RegisterScreen";
 import ForgotPasswordScreen from "../screens/auth/ForgotPasswordScreen";
@@ -51,12 +54,18 @@ function AdminStackScreen() {
     <AdminStack.Navigator screenOptions={{ headerShown: false }}>
       <AdminStack.Screen name="AdminHome" component={AdminScreen} />
       <AdminStack.Screen name="GameForm" component={GameFormScreen} />
+      <AdminStack.Screen name="AuditLog" component={AuditLogScreen} />
     </AdminStack.Navigator>
   );
 }
 
-const ICONS = { Games: "⚽", Bookings: "📅", Messages: "💬", Admin: "🛡️", Profile: "👤" };
-const TAB_KEYS = { Games: "games", Bookings: "bookings", Messages: "messages", Admin: "admin", Profile: "profile" };
+const ICONS = { Games: "⚽", Bookings: "📅", Messages: "💬", Admin: "🛡️", Support: "🛟", Profile: "👤" };
+const TAB_KEYS = { Games: "games", Bookings: "bookings", Messages: "messages", Admin: "admin", Support: "support", Profile: "profile" };
+
+// The Support tab never shows a screen — tapping it opens WhatsApp.
+function SupportPlaceholder() {
+  return <View style={{ flex: 1, backgroundColor: colors.chalk }} />;
+}
 
 function UpdateBanner() {
   const { updateInfo } = useApp();
@@ -67,7 +76,7 @@ function UpdateBanner() {
       onPress={() => Linking.openURL(updateInfo.storeUrl)}
       style={{ backgroundColor: colors.lime, paddingVertical: 8, paddingHorizontal: 16, flexDirection: "row", justifyContent: "center", alignItems: "center" }}
     >
-      <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 13 }}>
+      <Text style={{ color: colors.pitch, fontWeight: "700", fontSize: 13 }}>
         {t("updateBanner.message", updateInfo.latestVersion)}
       </Text>
     </TouchableOpacity>
@@ -77,7 +86,7 @@ function UpdateBanner() {
 function ForceUpdateScreen({ updateInfo }) {
   const { t } = useLocale();
   return (
-    <View style={{ flex: 1, backgroundColor: colors.navy, justifyContent: "center", alignItems: "center", padding: 24 }}>
+    <View style={{ flex: 1, backgroundColor: colors.pitch, justifyContent: "center", alignItems: "center", padding: 24 }}>
       <Text style={{ fontSize: 40, marginBottom: 16 }}>⚽</Text>
       <Text style={{ color: "#fff", fontWeight: "700", fontSize: 18, textAlign: "center", marginBottom: 8 }}>
         {t("updateBanner.requiredTitle")}
@@ -89,7 +98,7 @@ function ForceUpdateScreen({ updateInfo }) {
         onPress={() => Linking.openURL(updateInfo.storeUrl)}
         style={{ backgroundColor: colors.lime, paddingVertical: 12, paddingHorizontal: 32, borderRadius: 8 }}
       >
-        <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 15 }}>
+        <Text style={{ color: colors.pitch, fontWeight: "700", fontSize: 15 }}>
           {t("updateBanner.updateNow")}
         </Text>
       </TouchableOpacity>
@@ -132,6 +141,10 @@ function MainTabs() {
     return <ForceUpdateScreen updateInfo={updateInfo} />;
   }
 
+  if (!profileIsComplete(profile)) {
+    return <CompleteProfileScreen />;
+  }
+
   return (
     <View style={{ flex: 1 }}>
       <UpdateBanner />
@@ -150,7 +163,20 @@ function MainTabs() {
         <Tab.Screen name="Games" component={GamesStackScreen} />
         <Tab.Screen name="Bookings" component={BookingsScreen} />
         <Tab.Screen name="Messages" component={MessagesStackScreen} />
-        {isAdmin && <Tab.Screen name="Admin" component={AdminStackScreen} />}
+        {isAdmin ? (
+          <Tab.Screen name="Admin" component={AdminStackScreen} />
+        ) : (
+          <Tab.Screen
+            name="Support"
+            component={SupportPlaceholder}
+            listeners={{
+              tabPress: (e) => {
+                e.preventDefault();
+                openWhatsAppSupport(t, profile?.name);
+              },
+            }}
+          />
+        )}
         <Tab.Screen name="Profile" component={ProfileScreen} />
       </Tab.Navigator>
     </View>

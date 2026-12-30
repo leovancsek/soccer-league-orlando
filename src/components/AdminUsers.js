@@ -87,6 +87,7 @@ export function UserRow({ u, onPress, mode }) {
           <Text style={styles.name}>{u.name}</Text>
           {u.role !== "player" && <Badge text={t(u.role === "superAdmin" ? "admin.roleSuperAdmin" : "admin.roleAdmin")} color={colors.turf} />}
           {u.status === "suspended" && <Badge text={t("admin.suspended")} color={colors.warn} />}
+          {(!u.avatarUrl || !u.phone) && <Badge text={t("admin.incomplete")} color={colors.lime} />}
         </View>
         {mode === "activity" ? (
           <>
