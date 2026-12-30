@@ -16,11 +16,9 @@
 --     (a warning is raised) — the log must never block bookings/payments.
 --   * Noise filtered: abandoned checkouts (pending_payment rows and their
 --     expiry) aren't logged; chat messages aren't logged (privacy/volume).
---   * Retention: 24 hours (owner's choice, 2026-12-30). pg_cron purges once a day at
---     07:00 UTC = 2 AM Orlando (EST; 3 AM during daylight time). Since the purge
---     is daily, an entry can be up to ~48h old just before it runs.
---     At this app's volume a full year would be only ~30-40 MB, so this can be
---     raised later by rescheduling the job with a longer interval.
+--   * Retention: 1 year (owner's decision, 2026-12-30; briefly 24h earlier that
+--     day). pg_cron purges once a day at 07:00 UTC = 2 AM Orlando (EST; 3 AM in
+--     daylight time). At this app's volume a year is roughly 30-40 MB.
 --
 -- Additive only — no existing objects are dropped or replaced.
 -- ROLLBACK:
@@ -127,7 +125,7 @@ begin
   end loop;
 end $$;
 
--- Retention: daily at 07:00 UTC (2 AM Orlando), delete entries older than 24 hours.
+-- Retention: daily at 07:00 UTC (2 AM Orlando), delete entries older than 365 days.
 create extension if not exists pg_cron;
 select cron.unschedule('purge-audit-log') where exists (select 1 from cron.job where jobname = 'purge-audit-log');
-select cron.schedule('purge-audit-log', '0 7 * * *', $$delete from public.audit_log where created_at < now() - interval '24 hours'$$);
+select cron.schedule('purge-audit-log', '0 7 * * *', $$delete from public.audit_log where created_at < now() - interval '365 days'$$);

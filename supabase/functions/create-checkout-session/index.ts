@@ -21,6 +21,9 @@ const supabaseAdmin = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
 );
 
+const fail = (error: string, status: number) =>
+  new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } });
+
 serve(async (req) => {
   try {
     const authHeader = req.headers.get("Authorization")!;
@@ -33,10 +36,42 @@ serve(async (req) => {
     const { data: { user } } = await supabaseClient.auth.getUser();
     if (!user) return new Response(JSON.stringify({ error: "Not authenticated" }), { status: 401 });
 
-    const { gameId, priceLabel, amountCents, gameTitle, discountCode, acceptedTerms } = await req.json();
-    if (!gameId || !amountCents) {
-      return new Response(JSON.stringify({ error: "gameId and amountCents are required" }), { status: 400 });
+    // priceLabel / amountCents / gameTitle from the client are ignored: the
+    // price and title always come from the games table, so a modified request
+    // can't pay less than the listed price.
+    const { gameId, discountCode, acceptedTerms } = await req.json();
+    if (!gameId) return fail("gameId is required", 400);
+
+    const { data: player } = await supabaseAdmin
+      .from("profiles")
+      .select("name, phone, avatar_url, waiver_accepted, is_suspended")
+      .eq("id", user.id)
+      .single();
+    if (!player) return fail("Profile not found.", 403);
+    if (player.is_suspended) return fail("This account is disabled. Contact support.", 403);
+    if (!player.waiver_accepted) return fail("Please sign the waiver before booking.", 403);
+    // Off until every user has a build with the Complete Profile screen
+    // (1.2.9+) — then: supabase secrets set REQUIRE_COMPLETE_PROFILE=true
+    if (Deno.env.get("REQUIRE_COMPLETE_PROFILE") === "true") {
+      const digits = (player.phone || "").replace(/[^0-9]/g, "");
+      if (!player.name?.trim() || digits.length < 10 || !player.avatar_url) {
+        return fail("Please complete your profile (photo, name and phone) before booking.", 403);
+      }
     }
+
+    const { data: game } = await supabaseAdmin
+      .from("games")
+      .select("id, title, display_price, starts_at")
+      .eq("id", gameId)
+      .single();
+    if (!game) return fail("Game not found.", 404);
+    if (game.starts_at && new Date(game.starts_at).getTime() <= Date.now()) {
+      return fail("This game has already started.", 400);
+    }
+    const priceLabel = game.display_price;
+    const gameTitle = game.title;
+    const amountCents = Math.round((parseFloat(String(game.display_price).replace(/[^0-9.]/g, "")) || 0) * 100);
+    if (amountCents <= 0) return fail("This game has no price set.", 400);
 
     // Discounts are always recomputed server-side from the code itself —
     // never trust a client-supplied discounted amount.

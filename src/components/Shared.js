@@ -123,7 +123,8 @@ export function Button({ title, onPress, variant = "primary", style, disabled })
   const variants = {
     primary: { bg: colors.lime, color: colors.pitch },
     turf: { bg: colors.turf, color: "#fff" },
-    outline: { bg: "transparent", color: colors.turf, borderColor: colors.turf },
+    // White text + bright border: the old turf-on-navy outline was nearly invisible.
+    outline: { bg: "transparent", color: colors.ink, borderColor: colors.turfLight },
     danger: { bg: "transparent", color: colors.warn, borderColor: colors.warn },
     ghost: { bg: "transparent", color: colors.slate },
   };

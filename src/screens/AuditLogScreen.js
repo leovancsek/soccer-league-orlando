@@ -7,8 +7,7 @@ import { useLocale } from "../i18n/LocaleContext";
 
 // Audit log viewer (Admin → Features → Logs). Entries are written by
 // database triggers (see migration 0026) and are readable by super admins
-// only. Retention is short (24h, purged daily), so this is a "what just
-// happened" view, not long-term history.
+// only. Entries are kept for 1 year (purged daily at 2 AM Orlando).
 
 const PAGE = 50;
 const ENTITIES = ["all", "games", "bookings", "profiles", "game_rosters", "discount_codes", "app_settings", "app_config", "user_reports"];

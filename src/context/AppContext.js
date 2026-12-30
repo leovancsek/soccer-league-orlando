@@ -141,7 +141,9 @@ export function AppProvider({ children }) {
     setGames((gamesRes.data || []).map((row) => mapGameRow(row, namesByGameId.get(row.id), paidPlayersByGameId.get(row.id))));
   }, []);
 
-  useEffect(() => { loadGames(); }, [loadGames]);
+  // Re-run on login/logout: these rows are only readable when signed in,
+  // and a load that ran before login would otherwise stay empty.
+  useEffect(() => { loadGames(); }, [loadGames, session?.user?.id]);
 
   const loadMyBookings = useCallback(async () => {
     if (!session?.user) { setMyBookings([]); setMyBookingHistory([]); return; }
@@ -225,7 +227,7 @@ export function AppProvider({ children }) {
     if (!error) setWhatsappGroupUrlState(data?.value || null);
   }, [session?.user?.id]);
 
-  useEffect(() => { loadWhatsappGroupUrl(); }, [loadWhatsappGroupUrl]);
+  useEffect(() => { loadWhatsappGroupUrl(); }, [loadWhatsappGroupUrl, session?.user?.id]);
 
   // Admin-only feed of confirmed (paid) bookings — who reserved a spot and
   // for which game — written server-side by the stripe-webhook edge
@@ -282,7 +284,7 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  useEffect(() => { loadUpdateInfo(); }, [loadUpdateInfo]);
+  useEffect(() => { loadUpdateInfo(); }, [loadUpdateInfo, session?.user?.id]);
 
   const setWhatsappGroupUrl = useCallback(async (url) => {
     if (!session?.user) return { error: "Not signed in." };

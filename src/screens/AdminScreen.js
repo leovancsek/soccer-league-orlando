@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { View, Text, Image, ScrollView, TouchableOpacity, TextInput, StyleSheet, Switch, Alert, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "@react-navigation/native";
 import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
@@ -15,8 +16,11 @@ export default function AdminScreen({ navigation, route }) {
   const {
     games, upcomingGames, pastGames, users, usersError, refreshUsers, features, toggleFeature, addRosterPlayer, removeRosterPlayer, deleteGame,
     whatsappGroupUrl, setWhatsappGroupUrl,
-    adminNotifications, markNotificationRead,
+    adminNotifications, markNotificationRead, refreshGames,
   } = useApp();
+  // Reload games whenever this screen is shown, so games created elsewhere
+  // (or a list that loaded before login) are always current.
+  useFocusEffect(useCallback(() => { refreshGames(); }, [refreshGames]));
   const { profile } = useAuth();
   const isSuperAdmin = !!profile?.is_super_admin;
   const [section, setSection] = useState(route?.params?.section || "games");
@@ -424,7 +428,7 @@ export default function AdminScreen({ navigation, route }) {
                     {!a.waiver_accepted && (
                       <Button
                         title={busy ? "..." : t("admin.markAsAccepted")}
-                        variant="outline"
+                        variant="primary"
                         disabled={busy}
                         style={{ paddingHorizontal: 12, paddingVertical: 8 }}
                         onPress={() => overrideWaiver(a)}
