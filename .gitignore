@@ -7,3 +7,5 @@ dist/
 ios/
 android/
 supabase/.temp/
+google-play-service-account.json
+.db-backups/

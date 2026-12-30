@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from "react-native";
+import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Linking } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import { useAuth } from "../context/AuthContext";
@@ -7,9 +7,12 @@ import { useLocale } from "../i18n/LocaleContext";
 import { SUPPORTED_LOCALES } from "../i18n/translations";
 import { supabase } from "../lib/supabase";
 import { colors, spacing, radius } from "../theme/theme";
-import { Avatar, Button } from "../components/Shared";
+import { Avatar, Button, notify } from "../components/Shared";
 
 const LANG_KEY = { en: "english", es: "spanish", pt: "portuguese" };
+
+// Support line: opens WhatsApp with a prefilled message.
+const SUPPORT_WHATSAPP = "14074590279";
 
 const POSITIONS = ["Goalkeeper", "Defender", "Midfielder", "Forward"];
 const LEVELS = ["Beginner", "Intermediate", "Advanced"];
@@ -22,6 +25,8 @@ export default function ProfileScreen() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [form, setForm] = useState(profile);
+  const [emailInput, setEmailInput] = useState("");
+  const currentEmail = session?.user?.email || "";
 
   if (!profile) {
     return (
@@ -31,7 +36,13 @@ export default function ProfileScreen() {
     );
   }
 
-  const startEdit = () => { setForm(profile); setEditing(true); };
+  const startEdit = () => { setForm(profile); setEmailInput(currentEmail); setEditing(true); };
+
+  const openSupport = () => {
+    const text = encodeURIComponent(t("profile.supportMessage", profile.name));
+    Linking.openURL(`https://wa.me/${SUPPORT_WHATSAPP}?text=${text}`).catch(() =>
+      notify(t("profile.supportUnavailable"), "+1 (407) 459-0279"));
+  };
 
   // Profile photos must be an actual headshot — taken live with the front
   // (selfie) camera, never picked from the library — so every player's
@@ -89,12 +100,27 @@ export default function ProfileScreen() {
   };
   const save = async () => {
     setSaving(true);
+    const phone = (form.phone || "").trim();
+    if (phone && phone.replace(/[^0-9]/g, "").length < 10) {
+      setSaving(false);
+      notify(t("profile.invalidPhoneTitle"), t("profile.invalidPhoneBody"));
+      return;
+    }
     const { error } = await updateProfile({
       name: form.name, position: form.position, level: form.level, city: form.city, bio: form.bio,
+      phone: phone || null,
     });
+    if (error) { setSaving(false); notify("Couldn't save changes", error); return; }
+    // Email lives in Supabase Auth, not the profile row. Changing it sends a
+    // confirmation link; the new address only takes effect once confirmed.
+    const nextEmail = emailInput.trim().toLowerCase();
+    if (nextEmail && nextEmail !== currentEmail.toLowerCase()) {
+      const { error: emailError } = await supabase.auth.updateUser({ email: nextEmail });
+      if (emailError) { setSaving(false); notify(t("profile.emailChangeFailed"), emailError.message); return; }
+      notify(t("profile.emailChangeTitle"), t("profile.emailChangeBody", nextEmail));
+    }
     setSaving(false);
-    if (error) Alert.alert("Couldn't save changes", error);
-    else setEditing(false);
+    setEditing(false);
   };
 
   // Two sequential confirmations — this is permanent and irreversible, and
@@ -137,6 +163,21 @@ export default function ProfileScreen() {
           <FieldLabel>Skill level</FieldLabel>
           <ChipRow options={LEVELS} value={form.level} onChange={(v) => setForm({ ...form, level: v })} />
           <Field label="City" value={form.city} onChangeText={(v) => setForm({ ...form, city: v })} />
+          <Field
+            label={t("profile.phone")}
+            value={form.phone || ""}
+            placeholder="+1 (407) 555-0123"
+            keyboardType="phone-pad"
+            onChangeText={(v) => setForm({ ...form, phone: v })}
+          />
+          <Field
+            label={t("profile.email")}
+            value={emailInput}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            onChangeText={setEmailInput}
+          />
           <FieldLabel>Bio</FieldLabel>
           <TextInput
             style={[styles.input, { height: 90, textAlignVertical: "top" }]}
@@ -178,6 +219,21 @@ export default function ProfileScreen() {
             <Text style={styles.cardLabel}>About</Text>
             <Text style={{ fontSize: 14, lineHeight: 20, color: colors.ink }}>{profile.bio}</Text>
           </View>
+          <View style={styles.card}>
+            <Text style={styles.cardLabel}>{t("profile.contact")}</Text>
+            <Text style={{ fontSize: 14, color: colors.ink }}>✉️  {currentEmail}</Text>
+            <Text style={{ fontSize: 14, color: profile.phone ? colors.ink : colors.slate, marginTop: 6 }}>
+              📞  {profile.phone || t("profile.noPhone")}
+            </Text>
+          </View>
+          <TouchableOpacity style={[styles.card, styles.supportCard]} onPress={openSupport}>
+            <Text style={{ fontSize: 22 }}>💬</Text>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ fontWeight: "700", color: colors.ink }}>{t("profile.support")}</Text>
+              <Text style={{ fontSize: 12, color: colors.slate, marginTop: 2 }}>{t("profile.supportSub")}</Text>
+            </View>
+            <Text style={{ color: colors.turf, fontSize: 18 }}>›</Text>
+          </TouchableOpacity>
           <View style={styles.card}>
             <Text style={styles.cardLabel}>{t("language.title")}</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
@@ -249,6 +305,7 @@ const styles = StyleSheet.create({
   statL: { color: "#C9D6F5", fontSize: 9.5, textTransform: "uppercase", marginTop: 2 },
   pad: { padding: spacing.lg },
   card: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 14, marginBottom: 12 },
+  supportCard: { flexDirection: "row", alignItems: "center" },
   cardLabel: { fontSize: 11, fontWeight: "700", color: colors.slate, textTransform: "uppercase", marginBottom: 6 },
   fieldLabel: { fontSize: 11.5, fontWeight: "700", textTransform: "uppercase", color: colors.slate, marginBottom: 6 },
   input: { backgroundColor: colors.card, borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: colors.ink },

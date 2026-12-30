@@ -1,20 +1,48 @@
 import React, { useState } from "react";
-import { View, Text, TextInput, ScrollView, TouchableOpacity, Image, StyleSheet, Alert, Platform, Switch } from "react-native";
+import { View, Text, TextInput, ScrollView, TouchableOpacity, Image, StyleSheet, Alert, Platform, Switch, Modal, FlatList, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useApp } from "../context/AppContext";
+import { useAuth } from "../context/AuthContext";
+import { supabase } from "../lib/supabase";
 import { colors, spacing, radius } from "../theme/theme";
 import { Button } from "../components/Shared";
 import { useLocale } from "../i18n/LocaleContext";
 import { VENUES } from "../data/seedData";
 
 const CUSTOM_VENUE = "__custom__";
+const CUSTOM_FORMAT = "__custom__";
 
 const FORMATS = ["5v5", "7v7", "9v9", "11v11"];
+const FIELD_NUMBERS = Array.from({ length: 20 }, (_, i) => String(i + 1));
+
+// A simple bottom-sheet-style dropdown — used for Format and Field Number,
+// both of which need more options than a row of chip buttons can hold.
+function DropdownModal({ visible, title, options, onSelect, onClose }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity style={modalStyles.backdrop} activeOpacity={1} onPress={onClose}>
+        <View style={modalStyles.sheet} onStartShouldSetResponder={() => true}>
+          <Text style={modalStyles.title}>{title}</Text>
+          <FlatList
+            data={options}
+            keyExtractor={(o) => o.value}
+            style={{ maxHeight: 380 }}
+            renderItem={({ item }) => (
+              <TouchableOpacity style={modalStyles.row} onPress={() => onSelect(item.value)}>
+                <Text style={modalStyles.rowText}>{item.label}</Text>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
 // Skill level is temporarily hidden from this form — kept in state/save
 // payload (defaulted) so nothing downstream that reads game.level breaks.
-// const LEVELS = ["Beginner friendly", "Intermediate", "Advanced", "All levels"];
+const LEVELS = ["Beginner friendly", "Intermediate", "Advanced", "All levels"];
 
 const WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -74,12 +102,17 @@ export default function GameFormScreen({ route, navigation }) {
   const { t } = useLocale();
   const { gameId } = route.params || {};
   const { games, saveGame } = useApp();
+  const { session } = useAuth();
   const existing = gameId ? games.find((g) => g.id === gameId) : null;
 
   const [image, setImage] = useState(existing?.image || null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [listingType, setListingType] = useState(existing?.listingType || "casual");
   const [title, setTitle] = useState(existing?.title || "");
   const [format, setFormat] = useState(existing?.format || "5v5");
+  const [isCustomFormat, setIsCustomFormat] = useState(!!existing?.format && !FORMATS.includes(existing.format));
+  const [showFormatPicker, setShowFormatPicker] = useState(false);
+  const [showFieldNumberPicker, setShowFieldNumberPicker] = useState(false);
   const [venue, setVenue] = useState(existing?.venue || "");
   const [address, setAddress] = useState(existing?.address || "");
   const existingKnownVenue = VENUES.find((v) => v.name === existing?.venue) || null;
@@ -94,11 +127,12 @@ export default function GameFormScreen({ route, navigation }) {
   const [reservableSlots, setReservableSlots] = useState(
     existing?.reservableSlots != null ? String(existing.reservableSlots) : ""
   );
-  const [level] = useState(existing?.level || "Intermediate");
+  const [level, setLevel] = useState(existing?.level || "Intermediate");
   const [hasReferee, setHasReferee] = useState(!!existing?.hasReferee);
   const [hasCamera, setHasCamera] = useState(!!existing?.hasCamera);
+  const [hasJerseys, setHasJerseys] = useState(!!existing?.hasJerseys);
+  const [hasVests, setHasVests] = useState(!!existing?.hasVests);
 
-  const [dropInFee, setDropInFee] = useState(existing?.pricing?.dropInFee || "");
   const [leagueFee, setLeagueFee] = useState(existing?.pricing?.leagueFee || "");
   const [subFee, setSubFee] = useState(existing?.pricing?.subFee || "");
 
@@ -130,6 +164,22 @@ export default function GameFormScreen({ route, navigation }) {
     );
   };
 
+  const onSelectFormat = (value) => {
+    setShowFormatPicker(false);
+    if (value === CUSTOM_FORMAT) {
+      setIsCustomFormat(true);
+      setFormat("");
+    } else {
+      setIsCustomFormat(false);
+      setFormat(value);
+    }
+  };
+
+  const onSelectFieldNumber = (value) => {
+    setShowFieldNumberPicker(false);
+    setFieldNumber(value);
+  };
+
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
@@ -141,12 +191,36 @@ export default function GameFormScreen({ route, navigation }) {
       quality: 0.7,
       base64: false,
     });
-    if (!result.canceled && result.assets?.[0]) {
-      setImage(result.assets[0].uri);
+    if (result.canceled || !result.assets?.[0]) return;
+
+    // Uploads to Supabase Storage instead of keeping the picker's local
+    // file:// URI — that URI only resolves on the device that picked it,
+    // which is why other users never saw the photo on games created
+    // elsewhere.
+    setUploadingImage(true);
+    try {
+      const uri = result.assets[0].uri;
+      const response = await fetch(uri);
+      const arrayBuffer = await response.arrayBuffer();
+      const path = `${session.user.id}/${Date.now()}.jpg`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("game-images")
+        .upload(path, arrayBuffer, { contentType: "image/jpeg", upsert: true });
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage.from("game-images").getPublicUrl(path);
+      setImage(data.publicUrl);
+    } catch (err) {
+      Alert.alert(t("gameForm.couldntUploadPhotoTitle"), err.message);
+    } finally {
+      setUploadingImage(false);
     }
   };
 
-  const handleSave = () => {
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
     if (!title.trim() || !venue.trim()) {
       Alert.alert(t("gameForm.missingInfoTitle"), t("gameForm.missingInfoBody"));
       return;
@@ -154,9 +228,16 @@ export default function GameFormScreen({ route, navigation }) {
     const date = formatGameDate(dateObj);
     const dayShort = date.slice(0, 3).toUpperCase();
     const time = formatGameTime(timeObj);
+    const startsAt = new Date(
+      dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate(),
+      timeObj.getHours(), timeObj.getMinutes()
+    ).toISOString();
+    // Casual games no longer have a separate drop-in price field — it was
+    // just duplicating the "display price" field above, so dropInFee is
+    // derived straight from that instead of a second input.
     const pricing = listingType === "league"
       ? { ...(existing?.pricing || {}), leagueFee: leagueFee || "$0", subFee: subFee || "$0" }
-      : { ...(existing?.pricing || {}), dropInFee: dropInFee || "$0" };
+      : { ...(existing?.pricing || {}), dropInFee: price.trim() || "$0" };
 
     const spotsTotal = Math.max(1, parseInt(slots) || 10, existing?.spotsFilled || 0);
     // Defaults to the full total (no separate cap) when left blank, but can
@@ -167,14 +248,20 @@ export default function GameFormScreen({ route, navigation }) {
       Math.max(existing?.spotsFilled || 0, isNaN(parsedReservable) ? spotsTotal : parsedReservable)
     );
 
-    saveGame(gameId, {
+    setSaving(true);
+    const result = await saveGame(gameId, {
       title: title.trim(), format, venue: venue.trim(), address: address.trim(),
       fieldNumber: fieldNumber.trim(),
-      date, day: dayShort, time, price: price.trim() || "$0",
+      date, time, startsAt, price: price.trim() || "$0",
       spotsTotal, reservableSlots: reservableSlotsFinal,
       level, listingType, pricing, image,
-      hasReferee, hasCamera,
+      hasReferee, hasCamera, hasJerseys, hasVests,
     });
+    setSaving(false);
+    if (result?.error) {
+      Alert.alert(t("gameForm.missingInfoTitle"), result.error);
+      return;
+    }
     navigation.goBack();
   };
 
@@ -195,8 +282,12 @@ export default function GameFormScreen({ route, navigation }) {
       </View>
       <ScrollView contentContainerStyle={{ padding: spacing.lg }}>
         <FieldLabel>{t("gameForm.fieldPhoto")}</FieldLabel>
-        <TouchableOpacity style={styles.photoBox} onPress={pickImage}>
-          {image ? <Image source={{ uri: image }} style={styles.photoPreview} /> : (
+        <TouchableOpacity style={styles.photoBox} onPress={pickImage} disabled={uploadingImage}>
+          {uploadingImage ? (
+            <ActivityIndicator color={colors.slate} />
+          ) : image ? (
+            <Image source={{ uri: image }} style={styles.photoPreview} />
+          ) : (
             <View style={{ alignItems: "center" }}>
               <Text style={{ fontSize: 26 }}>📷</Text>
               <Text style={{ color: colors.slate, fontWeight: "600", fontSize: 12, marginTop: 4 }}>{t("gameForm.tapToUpload")}</Text>
@@ -217,13 +308,23 @@ export default function GameFormScreen({ route, navigation }) {
         <Field label={t("gameForm.titleLabel")} value={title} onChangeText={setTitle} placeholder={t("gameForm.titlePlaceholder")} />
 
         <FieldLabel>{t("gameForm.format")}</FieldLabel>
-        <View style={styles.typeToggle}>
-          {FORMATS.map((f) => (
-            <TouchableOpacity key={f} style={[styles.typeBtn, format === f && styles.typeBtnActive]} onPress={() => setFormat(f)}>
-              <Text style={[styles.typeBtnText, format === f && styles.typeBtnTextActive]}>{f}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <TouchableOpacity style={styles.input} onPress={() => setShowFormatPicker(true)}>
+          <Text style={{ color: colors.ink, fontSize: 14 }}>
+            {isCustomFormat ? (format || t("gameForm.customFormatOption")) : format}
+          </Text>
+        </TouchableOpacity>
+        {isCustomFormat && (
+          <View style={{ marginTop: 10 }}>
+            <TextInput
+              style={styles.input}
+              placeholderTextColor={colors.slate}
+              value={format}
+              onChangeText={setFormat}
+              placeholder={t("gameForm.customFormatPlaceholder")}
+            />
+          </View>
+        )}
+        <View style={{ height: 16 }} />
 
         <FieldLabel>{t("gameForm.venueName")}</FieldLabel>
         <TouchableOpacity style={styles.input} onPress={pickVenue}>
@@ -240,25 +341,13 @@ export default function GameFormScreen({ route, navigation }) {
         />
 
         <FieldLabel>{t("gameForm.fieldNumber")}</FieldLabel>
-        {knownVenue ? (
-          <View style={styles.typeToggle}>
-            {Array.from({ length: knownVenue.fieldCount }, (_, i) => String(i + 1)).map((n) => (
-              <TouchableOpacity key={n} style={[styles.typeBtn, fieldNumber === n && styles.typeBtnActive]} onPress={() => setFieldNumber(n)}>
-                <Text style={[styles.typeBtnText, fieldNumber === n && styles.typeBtnTextActive]}>{n}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : (
-          <View style={{ marginBottom: 16 }}>
-            <TextInput
-              style={styles.input}
-              placeholderTextColor={colors.slate}
-              value={fieldNumber}
-              onChangeText={setFieldNumber}
-              placeholder={t("gameForm.fieldNumberPlaceholder")}
-            />
-          </View>
-        )}
+        <View style={{ marginBottom: 16 }}>
+          <TouchableOpacity style={styles.input} onPress={() => setShowFieldNumberPicker(true)}>
+            <Text style={{ color: fieldNumber ? colors.ink : colors.slate, fontSize: 14 }}>
+              {fieldNumber || t("gameForm.fieldNumberPlaceholder")}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={{ flexDirection: "row", gap: 10 }}>
           <View style={{ flex: 1, marginBottom: 16 }}>
@@ -275,27 +364,47 @@ export default function GameFormScreen({ route, navigation }) {
           </View>
         </View>
         {showDatePicker && (
-          <DateTimePicker
-            value={dateObj}
-            mode="date"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            onChange={onDateChange}
-          />
+          <View style={Platform.OS === "ios" ? styles.pickerWrap : undefined}>
+            <DateTimePicker
+              value={dateObj}
+              mode="date"
+              display={Platform.OS === "ios" ? "spinner" : "default"}
+              themeVariant="light"
+              onChange={onDateChange}
+            />
+          </View>
         )}
         {showDatePicker && Platform.OS === "ios" && (
           <Button title={t("common.done")} variant="outline" style={{ marginBottom: 16 }} onPress={() => setShowDatePicker(false)} />
         )}
         {showTimePicker && (
-          <DateTimePicker
-            value={timeObj}
-            mode="time"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            onChange={onTimeChange}
-          />
+          <View style={Platform.OS === "ios" ? styles.pickerWrap : undefined}>
+            <DateTimePicker
+              value={timeObj}
+              mode="time"
+              display={Platform.OS === "ios" ? "spinner" : "default"}
+              themeVariant="light"
+              onChange={onTimeChange}
+            />
+          </View>
         )}
         {showTimePicker && Platform.OS === "ios" && (
           <Button title={t("common.done")} variant="outline" style={{ marginBottom: 16 }} onPress={() => setShowTimePicker(false)} />
         )}
+        <DropdownModal
+          visible={showFormatPicker}
+          title={t("gameForm.format")}
+          options={[...FORMATS.map((f) => ({ value: f, label: f })), { value: CUSTOM_FORMAT, label: t("gameForm.customFormatOption") }]}
+          onSelect={onSelectFormat}
+          onClose={() => setShowFormatPicker(false)}
+        />
+        <DropdownModal
+          visible={showFieldNumberPicker}
+          title={t("gameForm.fieldNumber")}
+          options={FIELD_NUMBERS.map((n) => ({ value: n, label: n }))}
+          onSelect={onSelectFieldNumber}
+          onClose={() => setShowFieldNumberPicker(false)}
+        />
         <View style={{ flexDirection: "row", gap: 10 }}>
           <Field label={t("gameForm.displayPrice")} value={price} onChangeText={setPrice} placeholder={t("gameForm.pricePlaceholder")} style={{ flex: 1 }} />
           <Field label={t("gameForm.totalSlots")} value={slots} onChangeText={setSlots} keyboardType="number-pad" style={{ flex: 1 }} />
@@ -309,17 +418,22 @@ export default function GameFormScreen({ route, navigation }) {
         />
         <Text style={styles.helperText}>{t("gameForm.reservableSlotsHelp")}</Text>
 
-        <View style={styles.pricingCard}>
-          <FieldLabel>{listingType === "league" ? t("gameForm.playerCostsLeague") : t("gameForm.playerCostsCasual")}</FieldLabel>
-          {listingType === "league" ? (
-            <>
-              <Field label={t("gameForm.leagueFeeLabel")} value={leagueFee} onChangeText={setLeagueFee} placeholder={t("gameForm.leagueFeePlaceholder")} />
-              <Field label={t("gameForm.subFeeLabel")} value={subFee} onChangeText={setSubFee} placeholder={t("gameForm.subFeePlaceholder")} />
-            </>
-          ) : (
-            <Field label={t("gameForm.dropInFeeLabel")} value={dropInFee} onChangeText={setDropInFee} placeholder={t("gameForm.dropInFeePlaceholder")} />
-          )}
+        <FieldLabel>{t("gameForm.skillLevel")}</FieldLabel>
+        <View style={styles.typeToggle}>
+          {LEVELS.map((l) => (
+            <TouchableOpacity key={l} style={[styles.typeBtn, level === l && styles.typeBtnActive]} onPress={() => setLevel(l)}>
+              <Text style={[styles.typeBtnText, level === l && styles.typeBtnTextActive]}>{l}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
+
+        {listingType === "league" && (
+          <View style={styles.pricingCard}>
+            <FieldLabel>{t("gameForm.playerCostsLeague")}</FieldLabel>
+            <Field label={t("gameForm.leagueFeeLabel")} value={leagueFee} onChangeText={setLeagueFee} placeholder={t("gameForm.leagueFeePlaceholder")} />
+            <Field label={t("gameForm.subFeeLabel")} value={subFee} onChangeText={setSubFee} placeholder={t("gameForm.subFeePlaceholder")} />
+          </View>
+        )}
 
         <View style={styles.pricingCard}>
           <FieldLabel>{t("gameForm.extrasTitle")}</FieldLabel>
@@ -331,9 +445,22 @@ export default function GameFormScreen({ route, navigation }) {
             <Text style={styles.extraLabel}>🎥 {t("gameForm.cameraLabel")}</Text>
             <Switch value={hasCamera} onValueChange={setHasCamera} trackColor={{ true: colors.turf }} />
           </View>
+          <View style={[styles.extraRow, { borderTopWidth: 1, borderColor: colors.line, marginTop: 10, paddingTop: 10 }]}>
+            <Text style={styles.extraLabel}>👕 {t("gameForm.jerseysLabel")}</Text>
+            <Switch value={hasJerseys} onValueChange={setHasJerseys} trackColor={{ true: colors.turf }} />
+          </View>
+          <View style={[styles.extraRow, { borderTopWidth: 1, borderColor: colors.line, marginTop: 10, paddingTop: 10 }]}>
+            <Text style={styles.extraLabel}>🦺 {t("gameForm.vestsLabel")}</Text>
+            <Switch value={hasVests} onValueChange={setHasVests} trackColor={{ true: colors.turf }} />
+          </View>
         </View>
 
-        <Button title={existing ? t("gameForm.saveChanges") : t("gameForm.publishListing")} onPress={handleSave} style={{ marginTop: 8 }} />
+        <Button
+          title={saving ? t("common.saving") : existing ? t("gameForm.saveChanges") : t("gameForm.publishListing")}
+          onPress={handleSave}
+          disabled={saving || uploadingImage}
+          style={{ marginTop: 8 }}
+        />
         <Button title={t("common.cancel")} variant="ghost" style={{ marginTop: 10 }} onPress={() => navigation.goBack()} />
       </ScrollView>
     </SafeAreaView>
@@ -352,7 +479,19 @@ function Field({ label, style, ...props }) {
   );
 }
 
+const modalStyles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" },
+  sheet: { backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 16, paddingBottom: 30 },
+  title: { fontSize: 15, fontWeight: "700", color: colors.ink, textAlign: "center", marginBottom: 8 },
+  row: { paddingVertical: 14, paddingHorizontal: spacing.lg, borderTopWidth: 1, borderColor: colors.line },
+  rowText: { fontSize: 15, color: colors.ink, textAlign: "center" },
+});
+
 const styles = StyleSheet.create({
+  // iOS's spinner picker renders dark text; forced themeVariant="light" on
+  // the picker needs a light background behind it (the screen itself is
+  // dark navy), otherwise the dates are nearly unreadable.
+  pickerWrap: { backgroundColor: "#fff", borderRadius: 14, marginBottom: 10, overflow: "hidden" },
   container: { flex: 1, backgroundColor: colors.chalk },
   header: { backgroundColor: colors.pitch, padding: spacing.lg },
   title: { color: "#fff", fontWeight: "700", fontSize: 17 },

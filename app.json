@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Soccer League Orlando",
+    "name": "Orlando Soccer",
     "slug": "soccer-league-orlando",
     "scheme": "soccerleagueorlando",
-    "version": "1.0.1",
+    "version": "1.2.9",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
@@ -41,7 +41,17 @@
         }
       ],
       "expo-localization",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "./plugins/withOptionalPortraitFeature.js",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {

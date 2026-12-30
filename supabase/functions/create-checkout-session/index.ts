@@ -12,6 +12,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, { apiVersion: "2023-10-16" });
 
+// Service role key — bypasses RLS. Needed because "bookings" only allows a
+// user to UPDATE their own row to cancel it (see migration policies); this
+// function needs to attach the Stripe session id right after creating the
+// booking, which the user-scoped client is not allowed to do.
+const supabaseAdmin = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
 serve(async (req) => {
   try {
     const authHeader = req.headers.get("Authorization")!;
@@ -24,7 +33,7 @@ serve(async (req) => {
     const { data: { user } } = await supabaseClient.auth.getUser();
     if (!user) return new Response(JSON.stringify({ error: "Not authenticated" }), { status: 401 });
 
-    const { gameId, priceLabel, amountCents, gameTitle, discountCode } = await req.json();
+    const { gameId, priceLabel, amountCents, gameTitle, discountCode, acceptedTerms } = await req.json();
     if (!gameId || !amountCents) {
       return new Response(JSON.stringify({ error: "gameId and amountCents are required" }), { status: 400 });
     }
@@ -53,6 +62,9 @@ serve(async (req) => {
       .insert({
         game_id: gameId, user_id: user.id, status: "pending_payment", amount_charged: priceLabel,
         discount_code_id: discountCodeId, discount_amount_cents: discountAmountCents,
+        // Records when the player accepted the Terms of Play (refund policy).
+        // Optional so builds older than 1.2.9 can still book until they update.
+        terms_accepted_at: acceptedTerms ? new Date().toISOString() : null,
       })
       .select()
       .single();
@@ -76,10 +88,11 @@ serve(async (req) => {
       metadata: { booking_id: String(booking.id), game_id: String(gameId), user_id: user.id },
     });
 
-    await supabaseClient
+    const { error: sessionIdError } = await supabaseAdmin
       .from("bookings")
       .update({ stripe_checkout_session_id: session.id })
       .eq("id", booking.id);
+    if (sessionIdError) throw sessionIdError;
 
     return new Response(JSON.stringify({ url: session.url, bookingId: booking.id }), {
       headers: { "Content-Type": "application/json" },

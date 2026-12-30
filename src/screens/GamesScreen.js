@@ -1,20 +1,38 @@
-import React, { useState, useMemo } from "react";
-import { View, Text, TextInput, FlatList, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+import React, { useState, useMemo, useCallback } from "react";
+import { View, Text, TextInput, FlatList, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "@react-navigation/native";
 import { useApp } from "../context/AppContext";
 import { useLocale } from "../i18n/LocaleContext";
 import { colors, spacing, radius } from "../theme/theme";
-import { TicketCard, Button, HeaderLogo } from "../components/Shared";
+import { TicketCard, Button, HeaderLogo, NotificationBell } from "../components/Shared";
 
 const WEEK_ORDER = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const PAGE_SIZE = 3;
 
 export default function GamesScreen({ navigation }) {
-  const { games } = useApp();
+  const { upcomingGames: games, refreshGames } = useApp();
   const { t } = useLocale();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [visible, setVisible] = useState(PAGE_SIZE);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Games only load once on app start (no realtime subscription), so a
+  // game created by an admin on another device won't appear for someone
+  // who already has the app open until we refetch here — on focus, and
+  // via pull-to-refresh as a manual fallback.
+  useFocusEffect(
+    useCallback(() => {
+      refreshGames();
+    }, [refreshGames])
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await refreshGames();
+    setRefreshing(false);
+  }, [refreshGames]);
 
   // Game.date strings are like "Tue, Aug 25" — the leading weekday
   // abbreviation is exactly what we filter and display pills for.
@@ -38,9 +56,9 @@ export default function GamesScreen({ navigation }) {
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <HeaderLogo size={28} />
-          <Text style={styles.brand}>Soccer League Orlando</Text>
+          <Text style={styles.brand}>Orlando Soccer</Text>
+          <NotificationBell navigation={navigation} />
         </View>
-        <View style={styles.pill}><Text style={styles.pillText}>📍 {t("games.location")}</Text></View>
         <View style={styles.searchBar}>
           <TextInput
             placeholder={t("games.searchPlaceholder")}
@@ -73,6 +91,7 @@ export default function GamesScreen({ navigation }) {
       <FlatList
         data={shown}
         keyExtractor={(g) => String(g.id)}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         renderItem={({ item }) => (
           <TicketCard game={item} onPress={() => navigation.navigate("GameDetail", { gameId: item.id })} />
         )}
@@ -96,9 +115,7 @@ const styles = StyleSheet.create({
   header: { backgroundColor: colors.pitch, padding: spacing.lg, paddingBottom: 14 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   brand: { color: "#fff", fontWeight: "700", fontSize: 17 },
-  pill: { alignSelf: "flex-start", backgroundColor: "rgba(255,255,255,0.08)", borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6, marginTop: 8 },
-  pillText: { color: "#C9D6F5", fontSize: 12.5 },
-  searchBar: { marginTop: 14, backgroundColor: "rgba(255,255,255,0.08)", borderRadius: radius.md, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  searchBar: { marginTop: 10, backgroundColor: "rgba(255,255,255,0.08)", borderRadius: radius.md, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
   searchInput: { color: "#fff", fontSize: 14, paddingVertical: 10 },
   chipRow: { marginTop: 12, marginBottom: 4, flexGrow: 0, height: 44 },
   chip: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: 20, backgroundColor: "transparent", borderWidth: 1.5, borderColor: colors.line, marginRight: 8, justifyContent: "center" },

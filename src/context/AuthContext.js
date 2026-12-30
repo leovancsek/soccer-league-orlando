@@ -4,9 +4,56 @@ import { supabase } from "../lib/supabase";
 
 const AuthContext = createContext(null);
 
+// Pulls token/type params out of a Supabase auth redirect URL. These can
+// land either as a URL fragment (soccerleagueorlando://reset-password#
+// access_token=...&refresh_token=...&type=recovery) or as query params
+// (?code=...&type=recovery) depending on the Supabase project's email
+// link settings — handles either shape.
+function parseAuthDeepLink(url) {
+  if (!url) return {};
+  const params = {};
+  const hashIndex = url.indexOf("#");
+  const queryIndex = url.indexOf("?");
+  // Query params (?code=...) end at the hash, if there is one.
+  if (queryIndex !== -1) {
+    const end = hashIndex !== -1 && hashIndex > queryIndex ? hashIndex : url.length;
+    for (const [key, value] of new URLSearchParams(url.slice(queryIndex + 1, end))) params[key] = value;
+  }
+  // Fragment params (#access_token=...&refresh_token=...&type=recovery) go to the end.
+  if (hashIndex !== -1) {
+    for (const [key, value] of new URLSearchParams(url.slice(hashIndex + 1))) params[key] = value;
+  }
+  return params;
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(undefined); // undefined = still loading
   const [profile, setProfile] = useState(null);
+  // True while the user is in the middle of the password-recovery deep
+  // link flow — lets RootNavigator force the ResetPassword screen even
+  // though establishing the recovery session makes `session` non-null.
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
+
+  // Handles the "soccerleagueorlando://reset-password" link Supabase emails
+  // out (see requestPasswordReset below). detectSessionInUrl is off (see
+  // lib/supabase.js) because React Native has no window.location for
+  // supabase-js to auto-parse, so this does it by hand: pull the
+  // recovery tokens (or PKCE code) out of the URL and establish a session
+  // from them, so ResetPasswordScreen has something to call updateUser against.
+  const handleAuthDeepLink = async (url) => {
+    const params = parseAuthDeepLink(url);
+    if (params.type !== "recovery") return;
+    if (params.access_token && params.refresh_token) {
+      const { error } = await supabase.auth.setSession({
+        access_token: params.access_token,
+        refresh_token: params.refresh_token,
+      });
+      if (!error) setPasswordRecovery(true);
+    } else if (params.code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(params.code);
+      if (!error) setPasswordRecovery(true);
+    }
+  };
 
   useEffect(() => {
     supabase.auth.getSession()
@@ -20,7 +67,11 @@ export function AuthProvider({ children }) {
         setSession(null);
       });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    return () => sub.subscription.unsubscribe();
+
+    Linking.getInitialURL().then((url) => { if (url) handleAuthDeepLink(url); });
+    const linkSub = Linking.addEventListener("url", ({ url }) => handleAuthDeepLink(url));
+
+    return () => { sub.subscription.unsubscribe(); linkSub.remove(); };
   }, []);
 
   const fetchProfile = async (userId) => {
@@ -31,7 +82,12 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!session?.user) { setProfile(null); return; }
-    fetchProfile(session.user.id);
+    fetchProfile(session.user.id).then(({ data }) => {
+      // Admin "Desativar" (see set_user_suspended RPC) — enforced here since
+      // Supabase auth has no per-row RLS hook into sign-in itself. Covers
+      // both a fresh login and an admin suspending someone mid-session.
+      if (data?.is_suspended) supabase.auth.signOut();
+    });
   }, [session?.user?.id]);
 
   // Re-checks the profile row — used after the user returns from signing
@@ -65,6 +121,11 @@ export function AuthProvider({ children }) {
   const login = async ({ email, password }) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) return { error: error.message };
+    const { data: profileRow } = await fetchProfile(data.user.id);
+    if (profileRow?.is_suspended) {
+      await supabase.auth.signOut();
+      return { error: "This account has been suspended." };
+    }
     return { data };
   };
 
@@ -106,11 +167,15 @@ export function AuthProvider({ children }) {
     return { ok: true };
   };
 
-  // Called from ResetPasswordScreen once the user lands back in-app from the email link.
+  // Called from ResetPasswordScreen once the user lands back in-app from the
+  // email link. Signs out afterward (rather than leaving the recovery
+  // session active) so the user logs back in fresh with their new password.
   const completePasswordReset = async (newPassword) => {
     if (newPassword.length < 8) return { error: "Password must be at least 8 characters." };
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) return { error: error.message };
+    setPasswordRecovery(false);
+    await supabase.auth.signOut();
     return { ok: true };
   };
 
@@ -119,6 +184,7 @@ export function AuthProvider({ children }) {
     profile,
     isLoading: session === undefined,
     isAuthenticated: !!session,
+    passwordRecovery,
     register,
     login,
     logout,

@@ -4,7 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../context/AuthContext";
 import { useLocale } from "../../i18n/LocaleContext";
 import { colors, spacing } from "../../theme/theme";
-import { Button, AuthBackground } from "../../components/Shared";
+import { Button, AuthBackground, notify } from "../../components/Shared";
 import { SUPPORTED_LOCALES } from "../../i18n/translations";
 
 const LANG_LABEL = { en: "EN", es: "ES", pt: "PT" };
@@ -18,13 +18,13 @@ export default function LoginScreen({ navigation }) {
 
   const handleLogin = async () => {
     if (!email || !password) {
-      Alert.alert(t("login.missingInfoTitle"), t("login.missingInfoBody"));
+      notify(t("login.missingInfoTitle"), t("login.missingInfoBody"));
       return;
     }
     setLoading(true);
     const { error } = await login({ email: email.trim(), password });
     setLoading(false);
-    if (error) Alert.alert(t("login.errorTitle"), error);
+    if (error) notify(t("login.errorTitle"), error);
   };
 
   return (

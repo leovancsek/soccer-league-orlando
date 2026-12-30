@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { View, Text, Image, ScrollView, StyleSheet, ActivityIndicator, Alert, TextInput } from "react-native";
+import { View, Text, Image, ScrollView, StyleSheet, ActivityIndicator, Alert, TextInput, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { colors, spacing, radius } from "../theme/theme";
-import { Avatar, Badge, Button } from "../components/Shared";
+import { Avatar, Badge, Button, notify, confirmAction, OccupancyBar } from "../components/Shared";
 import { ROSTER_CONFIG } from "../data/seedData";
 import { useLocale } from "../i18n/LocaleContext";
 
@@ -14,6 +14,12 @@ export default function GameDetailScreen({ route, navigation }) {
   const { games, myBookings, initiatePayment, openOrCreateConversation } = useApp();
   const { profile } = useAuth();
   const game = games.find((g) => g.id === gameId);
+  const joinedPlayers = game
+    ? [
+        ...[...game.dropIns, ...game.leaguePlayers, ...game.substitutes].map((name) => ({ name, avatarUrl: null })),
+        ...game.paidPlayers,
+      ]
+    : [];
   const [paying, setPaying] = useState(false);
   const [discountCode, setDiscountCode] = useState("");
   if (!game) return null;
@@ -24,8 +30,9 @@ export default function GameDetailScreen({ route, navigation }) {
   const booked = myBookings.includes(game.id);
   const rosters = ROSTER_CONFIG[game.listingType || "casual"];
 
-  const handleMessage = () => {
-    const convo = openOrCreateConversation(game);
+  const handleMessage = async () => {
+    const convo = await openOrCreateConversation(game);
+    if (!convo) return;
     navigation.navigate("Messages", { screen: "Chat", params: { conversationId: convo.id } });
   };
 
@@ -34,6 +41,16 @@ export default function GameDetailScreen({ route, navigation }) {
       navigation.navigate("SignWaiver");
       return;
     }
+    // Terms of Play must be accepted on every booking (refund policy:
+    // full refund only if cancelled 5h+ before kickoff). Acceptance is
+    // timestamped on the booking server-side.
+    const agreed = await confirmAction(
+      t("gameDetail.termsTitle"),
+      t("gameDetail.termsBody"),
+      t("gameDetail.termsAgree"),
+      t("common.cancel"),
+    );
+    if (!agreed) return;
     setPaying(true);
     const result = await initiatePayment(game, discountCode.trim());
     setPaying(false);
@@ -56,8 +73,9 @@ export default function GameDetailScreen({ route, navigation }) {
           <View style={styles.card}>
             <InfoLine label={t("gameDetail.venue")} value={`${game.venue}\n${game.address}`} />
             <InfoLine label={t("gameDetail.dateTime")} value={`${game.date} · ${game.time}`} />
-            <InfoLine label={t("gameDetail.pricePerPlayer")} value={game.price} />
+            <InfoLine label={t("gameDetail.pricePerPlayer")} value={String(game.price || "").startsWith("$") ? game.price : `$${game.price}`} />
             <InfoLine label={t("gameDetail.skillLevel")} value={game.level} last />
+            <OccupancyBar game={game} style={{ marginTop: 8 }} />
           </View>
 
           <View style={styles.card}>
@@ -86,8 +104,14 @@ export default function GameDetailScreen({ route, navigation }) {
           <View style={styles.card}>
             <Text style={styles.cardLabel}>{t("gameDetail.playersJoined", game.spotsFilled, game.spotsTotal)}</Text>
             <View style={styles.playersGrid}>
-              {game.players.map((p, i) => (
-                <View key={i} style={styles.playerChip}><Avatar name={p} size={40} /></View>
+              {joinedPlayers.map((p, i) => (
+                <TouchableOpacity
+                  key={i}
+                  style={styles.playerChip}
+                  onPress={() => notify(p.name)}
+                >
+                  <Avatar name={p.name} uri={p.avatarUrl} size={40} />
+                </TouchableOpacity>
               ))}
             </View>
           </View>

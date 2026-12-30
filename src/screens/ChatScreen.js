@@ -9,7 +9,7 @@ export default function ChatScreen({ route, navigation }) {
   const { t } = useLocale();
   const REPORT_REASONS = [t("chat.reasonSpam"), t("chat.reasonHarassment"), t("chat.reasonInappropriate"), t("chat.reasonOther")];
   const { conversationId } = route.params;
-  const { conversations, sendMessage, markRead, reportUser, blockUser } = useApp();
+  const { conversations, sendMessage, deleteMessage, markRead, reportUser, blockUser } = useApp();
   const convo = conversations.find((c) => c.id === conversationId);
   const [text, setText] = useState("");
 
@@ -60,6 +60,25 @@ export default function ChatScreen({ route, navigation }) {
     );
   };
 
+  const handleDeleteMessage = (message) => {
+    if (message.from !== "me") return;
+    Alert.alert(
+      t("chat.deleteMessageTitle"),
+      t("chat.deleteMessageBody"),
+      [
+        { text: t("common.cancel"), style: "cancel" },
+        {
+          text: t("common.delete"),
+          style: "destructive",
+          onPress: async () => {
+            const { error } = await deleteMessage(conversationId, message.id);
+            if (error) Alert.alert(t("chat.couldntDeleteMessage"), error);
+          },
+        },
+      ]
+    );
+  };
+
   const handleMoreOptions = () => {
     Alert.alert(convo.name, undefined, [
       { text: t("chat.report"), onPress: handleReport },
@@ -82,13 +101,17 @@ export default function ChatScreen({ route, navigation }) {
         </View>
         <FlatList
           data={convo.messages}
-          keyExtractor={(_, i) => String(i)}
+          keyExtractor={(item, i) => String(item.id ?? i)}
           contentContainerStyle={{ padding: spacing.lg }}
           renderItem={({ item }) => (
-            <View style={[styles.bubble, item.from === "me" ? styles.bubbleMe : styles.bubbleThem]}>
+            <TouchableOpacity
+              activeOpacity={item.from === "me" ? 0.7 : 1}
+              onLongPress={() => handleDeleteMessage(item)}
+              style={[styles.bubble, item.from === "me" ? styles.bubbleMe : styles.bubbleThem]}
+            >
               <Text style={{ color: item.from === "me" ? "#fff" : colors.ink }}>{item.text}</Text>
               <Text style={styles.bubbleTime}>{item.time}</Text>
-            </View>
+            </TouchableOpacity>
           )}
         />
         <View style={styles.inputBar}>

@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, ActivityIndicator } from "react-native";
+import { View, Text, ActivityIndicator, TouchableOpacity, Platform } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -58,38 +58,108 @@ function AdminStackScreen() {
 const ICONS = { Games: "⚽", Bookings: "📅", Messages: "💬", Admin: "🛡️", Profile: "👤" };
 const TAB_KEYS = { Games: "games", Bookings: "bookings", Messages: "messages", Admin: "admin", Profile: "profile" };
 
+function UpdateBanner() {
+  const { updateInfo } = useApp();
+  const { t } = useLocale();
+  if (!updateInfo) return null;
+  return (
+    <TouchableOpacity
+      onPress={() => Linking.openURL(updateInfo.storeUrl)}
+      style={{ backgroundColor: colors.lime, paddingVertical: 8, paddingHorizontal: 16, flexDirection: "row", justifyContent: "center", alignItems: "center" }}
+    >
+      <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 13 }}>
+        {t("updateBanner.message", updateInfo.latestVersion)}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
+function ForceUpdateScreen({ updateInfo }) {
+  const { t } = useLocale();
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.navy, justifyContent: "center", alignItems: "center", padding: 24 }}>
+      <Text style={{ fontSize: 40, marginBottom: 16 }}>⚽</Text>
+      <Text style={{ color: "#fff", fontWeight: "700", fontSize: 18, textAlign: "center", marginBottom: 8 }}>
+        {t("updateBanner.requiredTitle")}
+      </Text>
+      <Text style={{ color: colors.slate, fontSize: 14, textAlign: "center", marginBottom: 24 }}>
+        {t("updateBanner.message", updateInfo.latestVersion)}
+      </Text>
+      <TouchableOpacity
+        onPress={() => Linking.openURL(updateInfo.storeUrl)}
+        style={{ backgroundColor: colors.lime, paddingVertical: 12, paddingHorizontal: 32, borderRadius: 8 }}
+      >
+        <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 15 }}>
+          {t("updateBanner.updateNow")}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// The web build is an admin-only reporting portal (no App Store/Play Store
+// to point regular players to) — skip the mobile tab bar entirely and go
+// straight to the Admin screens, or a plain "not authorized" message for
+// anyone who isn't an admin.
+function WebAdminPortal() {
+  const { profile } = useAuth();
+  const isAdmin = !!(profile?.is_admin || profile?.is_super_admin);
+
+  if (!isAdmin) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.chalk, padding: 24 }}>
+        <Text style={{ fontSize: 16, color: colors.ink, textAlign: "center" }}>
+          This portal is for admins only.
+        </Text>
+      </View>
+    );
+  }
+  return <AdminStackScreen />;
+}
+
 function MainTabs() {
-  const { conversations } = useApp();
+  const { conversations, updateInfo } = useApp();
   const { profile } = useAuth();
   const { t } = useLocale();
   const hasUnread = conversations.some((c) => c.unread);
   const isAdmin = !!(profile?.is_admin || profile?.is_super_admin);
 
+  if (Platform.OS === "web") {
+    return <WebAdminPortal />;
+  }
+
+  if (updateInfo?.forceUpdate) {
+    return <ForceUpdateScreen updateInfo={updateInfo} />;
+  }
+
   return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        headerShown: false,
-        tabBarActiveTintColor: colors.lime,
-        tabBarInactiveTintColor: colors.slate,
-        tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.line },
-        tabBarIcon: () => <Text style={{ fontSize: 18 }}>{ICONS[route.name]}</Text>,
-        tabBarLabel: t(`tabs.${TAB_KEYS[route.name]}`),
-        tabBarBadge: route.name === "Messages" && hasUnread ? " " : undefined,
-        tabBarBadgeStyle: { backgroundColor: colors.warn, minWidth: 9, height: 9, borderRadius: 5 },
-      })}
-    >
-      <Tab.Screen name="Games" component={GamesStackScreen} />
-      <Tab.Screen name="Bookings" component={BookingsScreen} />
-      <Tab.Screen name="Messages" component={MessagesStackScreen} />
-      {isAdmin && <Tab.Screen name="Admin" component={AdminStackScreen} />}
-      <Tab.Screen name="Profile" component={ProfileScreen} />
-    </Tab.Navigator>
+    <View style={{ flex: 1 }}>
+      <UpdateBanner />
+      <Tab.Navigator
+        screenOptions={({ route }) => ({
+          headerShown: false,
+          tabBarActiveTintColor: colors.lime,
+          tabBarInactiveTintColor: colors.slate,
+          tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.line },
+          tabBarIcon: () => <Text style={{ fontSize: 18 }}>{ICONS[route.name]}</Text>,
+          tabBarLabel: t(`tabs.${TAB_KEYS[route.name]}`),
+          tabBarBadge: route.name === "Messages" && hasUnread ? " " : undefined,
+          tabBarBadgeStyle: { backgroundColor: colors.warn, minWidth: 9, height: 9, borderRadius: 5 },
+        })}
+      >
+        <Tab.Screen name="Games" component={GamesStackScreen} />
+        <Tab.Screen name="Bookings" component={BookingsScreen} />
+        <Tab.Screen name="Messages" component={MessagesStackScreen} />
+        {isAdmin && <Tab.Screen name="Admin" component={AdminStackScreen} />}
+        <Tab.Screen name="Profile" component={ProfileScreen} />
+      </Tab.Navigator>
+    </View>
   );
 }
 
-function AuthNavigator() {
+function AuthNavigator({ initialRouteName }) {
   return (
-    <AuthStack.Navigator screenOptions={{ headerShown: false }}>
+    <AuthStack.Navigator screenOptions={{ headerShown: false }} initialRouteName={initialRouteName}>
       <AuthStack.Screen name="Login" component={LoginScreen} />
       <AuthStack.Screen name="Register" component={RegisterScreen} />
       <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
@@ -110,7 +180,7 @@ const linking = {
 };
 
 export default function RootNavigator() {
-  const { isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated, passwordRecovery } = useAuth();
 
   if (isLoading) {
     return (
@@ -120,9 +190,19 @@ export default function RootNavigator() {
     );
   }
 
+  // Establishing the recovery session from the reset-password deep link
+  // makes isAuthenticated true (see AuthContext.handleAuthDeepLink) — this
+  // takes priority so the user lands on ResetPassword instead of being
+  // dropped straight into the main app mid-reset.
   return (
     <NavigationContainer linking={linking}>
-      {isAuthenticated ? <MainTabs /> : <AuthNavigator />}
+      {passwordRecovery ? (
+        <AuthNavigator initialRouteName="ResetPassword" />
+      ) : isAuthenticated ? (
+        <MainTabs />
+      ) : (
+        <AuthNavigator initialRouteName="Login" />
+      )}
     </NavigationContainer>
   );
 }

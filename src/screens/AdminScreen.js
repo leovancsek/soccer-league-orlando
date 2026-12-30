@@ -5,23 +5,34 @@ import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
 import { colors, spacing, radius } from "../theme/theme";
-import { Avatar, Button, HeaderLogo } from "../components/Shared";
+import { Avatar, Button, HeaderLogo, NotificationBell, OccupancyBar } from "../components/Shared";
+import { useFilteredUsers, UserFilters, UserRow, UserDetailModal } from "../components/AdminUsers";
 import { ROSTER_CONFIG } from "../data/seedData";
 import { useLocale } from "../i18n/LocaleContext";
 
-export default function AdminScreen({ navigation }) {
+export default function AdminScreen({ navigation, route }) {
   const { t } = useLocale();
   const {
-    games, users, features, toggleUserStatus, toggleFeature, addRosterPlayer, removeRosterPlayer, deleteGame,
+    games, upcomingGames, pastGames, users, usersError, refreshUsers, features, toggleFeature, addRosterPlayer, removeRosterPlayer, deleteGame,
     whatsappGroupUrl, setWhatsappGroupUrl,
+    adminNotifications, markNotificationRead,
   } = useApp();
   const { profile } = useAuth();
   const isSuperAdmin = !!profile?.is_super_admin;
-  const [section, setSection] = useState("games");
+  const [section, setSection] = useState(route?.params?.section || "games");
+
+  // A bell tap from another tab passes a section via navigation params —
+  // apply it even if this screen instance was already mounted.
+  useEffect(() => {
+    if (route?.params?.section) setSection(route.params.section);
+  }, [route?.params?.section]);
   const [waInput, setWaInput] = useState(whatsappGroupUrl || "");
   const [savingWa, setSavingWa] = useState(false);
 
   useEffect(() => { setWaInput(whatsappGroupUrl || ""); }, [whatsappGroupUrl]);
+  const [selectedUser, setSelectedUser] = useState(null);
+  const usersFilter = useFilteredUsers(users, "newest");
+  const activityFilter = useFilteredUsers(users, "lastBooking");
   const [accounts, setAccounts] = useState([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [overridingId, setOverridingId] = useState(null);
@@ -50,6 +61,12 @@ export default function AdminScreen({ navigation }) {
   useEffect(() => {
     if (section === "waivers") loadAccounts();
   }, [section, loadAccounts]);
+
+  // Users and Player Activity share one real list; refetch whenever either
+  // tab is opened so new sign-ups / bookings show up without a reload.
+  useEffect(() => {
+    if (section === "users" || section === "playerActivity") refreshUsers();
+  }, [section, refreshUsers]);
 
   const loadDiscounts = useCallback(async () => {
     setLoadingDiscounts(true);
@@ -186,6 +203,9 @@ export default function AdminScreen({ navigation }) {
 
   const sectionLabels = {
     games: t("admin.secGames"),
+    history: t("admin.secHistory"),
+    playerActivity: t("admin.secPlayerActivity"),
+    notifications: t("admin.secNotifications"),
     users: t("admin.secUsers"),
     waivers: t("admin.secWaivers"),
     discounts: t("admin.secDiscounts"),
@@ -199,10 +219,11 @@ export default function AdminScreen({ navigation }) {
         <View style={styles.headerTop}>
           <HeaderLogo size={26} />
           <Text style={styles.title}>{t("admin.title")}</Text>
+          <NotificationBell navigation={navigation} />
         </View>
         <Text style={styles.sub}>{t("admin.subtitle")}</Text>
         <View style={styles.segment}>
-          {["games", "users", "waivers", "discounts", "announcements", ...(isSuperAdmin ? ["features"] : [])].map((s) => (
+          {["games", "history", "playerActivity", "notifications", "users", "waivers", "discounts", "announcements", ...(isSuperAdmin ? ["features"] : [])].map((s) => (
             <TouchableOpacity key={s} style={[styles.segBtn, section === s && styles.segBtnActive]} onPress={() => setSection(s)}>
               <Text style={[styles.segText, section === s && styles.segTextActive]}>{sectionLabels[s]}</Text>
             </TouchableOpacity>
@@ -225,10 +246,7 @@ export default function AdminScreen({ navigation }) {
               style={{ marginHorizontal: spacing.lg, marginTop: 6, marginBottom: 4 }}
               onPress={() => navigation.navigate("GameForm", { gameId: null })}
             />
-            {games.map((g) => {
-              const reservableCap = g.reservableSlots ?? g.spotsTotal;
-              const left = reservableCap - g.spotsFilled;
-              const pct = Math.min(100, Math.round((g.spotsFilled / reservableCap) * 100));
+            {upcomingGames.map((g) => {
               const rosters = ROSTER_CONFIG[g.listingType || "casual"];
               return (
                 <View key={g.id} style={styles.gameCard}>
@@ -245,17 +263,30 @@ export default function AdminScreen({ navigation }) {
                     <Text style={styles.gameMeta}>{g.format} · {g.venue} · {g.date} · {g.time}</Text>
 
                     <View style={{ marginTop: 10 }}>
-                      <View style={styles.slotsLabelRow}>
-                        <Text style={styles.slotsLabel}>{t("admin.slotsFilled")}</Text>
-                        <Text style={styles.slotsValue}>{g.spotsFilled}/{reservableCap} · {t("admin.available", left)}</Text>
-                      </View>
-                      <View style={styles.track}>
-                        <View style={[styles.fill, { width: `${pct}%`, backgroundColor: left <= 0 ? colors.warn : colors.turf }]} />
-                      </View>
+                      <OccupancyBar game={g} />
+                      <Text style={styles.reservableNote}>{t("admin.onlineBooked", g.spotsFilled, g.reservableSlots ?? g.spotsTotal)}</Text>
                       {g.reservableSlots != null && g.reservableSlots !== g.spotsTotal && (
                         <Text style={styles.reservableNote}>{t("admin.fieldCapacityNote", g.spotsTotal)}</Text>
                       )}
                     </View>
+
+                    {g.paidPlayers.length > 0 && (
+                      <View style={styles.rosterGroup}>
+                        <Text style={styles.rosterTitle}>{t("admin.paidPlayers")}</Text>
+                        <View style={styles.chipsRow}>
+                          {g.paidPlayers.map((p, i) => (
+                            <View key={`${p.name}-${i}`} style={styles.mpChip}>
+                              {p.avatarUrl ? (
+                                <Image source={{ uri: p.avatarUrl }} style={{ width: 20, height: 20, borderRadius: 10 }} />
+                              ) : (
+                                <Avatar name={p.name} size={20} />
+                              )}
+                              <Text style={styles.mpChipText}>{p.name}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                    )}
 
                     {rosters.map((r) => (
                       <View key={r.key} style={styles.rosterGroup}>
@@ -300,27 +331,100 @@ export default function AdminScreen({ navigation }) {
           </>
         )}
 
-        {section === "users" && users.map((u) => (
-          <View key={u.id} style={[styles.userRow, u.status === "suspended" && { opacity: 0.6 }]}>
-            <Avatar name={u.name} size={40} bg={u.status === "suspended" ? colors.slate : colors.turf} />
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Text style={{ fontWeight: "700", color: colors.ink }}>{u.name}</Text>
-                <View style={[styles.statusBadge, { backgroundColor: u.status === "active" ? colors.chalk : colors.chalk }]}>
-                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: u.status === "active" ? colors.turf : colors.warn, textTransform: "uppercase" }}>{u.status}</Text>
+        {section === "history" && (
+          <>
+            {pastGames.length === 0 && (
+              <Text style={{ color: colors.slate, textAlign: "center", marginTop: 24 }}>{t("admin.noPastGames")}</Text>
+            )}
+            {pastGames.map((g) => (
+              <View key={g.id} style={[styles.gameCard, { opacity: 0.75 }]}>
+                {g.image ? <Image source={{ uri: g.image }} style={styles.gameImg} /> : (
+                  <View style={styles.noImg}><Text style={{ color: "rgba(255,255,255,0.7)" }}>{t("admin.noFieldPhoto")}</Text></View>
+                )}
+                <View style={{ padding: 14 }}>
+                  <Text style={styles.gameTitle}>{g.title}</Text>
+                  <Text style={styles.gameMeta}>{g.format} · {g.venue} · {g.date} · {g.time}</Text>
+                  <Text style={[styles.gameMeta, { marginTop: 6 }]}>{t("admin.finalAttendance", g.spotsFilled)}</Text>
+                  {g.spotsFilled > 0 && (
+                    <View style={styles.chipsRow}>
+                      {g.paidPlayers.map((p, i) => (
+                        <View key={`paid-${p.name}-${i}`} style={styles.mpChip}>
+                          {p.avatarUrl ? (
+                            <Image source={{ uri: p.avatarUrl }} style={{ width: 20, height: 20, borderRadius: 10 }} />
+                          ) : (
+                            <Avatar name={p.name} size={20} />
+                          )}
+                          <Text style={styles.mpChipText}>{p.name}</Text>
+                        </View>
+                      ))}
+                      {[...g.dropIns, ...g.leaguePlayers, ...g.substitutes].map((name, i) => (
+                        <View key={`roster-${name}-${i}`} style={styles.mpChip}>
+                          <Avatar name={name} size={20} />
+                          <Text style={styles.mpChipText}>{name}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
                 </View>
               </View>
-              <Text style={{ fontSize: 12, color: colors.slate, marginTop: 1 }}>{u.email}</Text>
-              <Text style={{ fontSize: 11, color: colors.slate, marginTop: 2 }}>{t("admin.joinedGames", u.joined, u.gamesPlayed)}</Text>
-            </View>
-            <Button
-              title={u.status === "active" ? t("admin.disable") : t("admin.enable")}
-              variant={u.status === "active" ? "danger" : "outline"}
-              style={{ paddingHorizontal: 12, paddingVertical: 8 }}
-              onPress={() => toggleUserStatus(u.id)}
-            />
+            ))}
+          </>
+        )}
+
+        {(section === "users" || section === "playerActivity") && usersError && (
+          <View style={{ paddingHorizontal: spacing.lg, marginTop: 10 }}>
+            <Text style={{ color: colors.warn, fontSize: 12.5 }}>
+              {t("admin.usersLoadFailed")}: {usersError}
+            </Text>
           </View>
-        ))}
+        )}
+
+        {section === "playerActivity" && (
+          <>
+            <UserFilters f={activityFilter} showSort />
+            {activityFilter.list.length === 0 && (
+              <Text style={{ color: colors.slate, textAlign: "center", marginTop: 24 }}>{t("admin.noPlayerActivity")}</Text>
+            )}
+            {activityFilter.list.map((u) => (
+              <UserRow key={u.id} u={u} mode="activity" onPress={() => setSelectedUser(u)} />
+            ))}
+          </>
+        )}
+
+        {section === "notifications" && (
+          <>
+            {adminNotifications.length === 0 && (
+              <Text style={{ color: colors.slate, textAlign: "center", marginTop: 24 }}>{t("admin.noNotifications")}</Text>
+            )}
+            {adminNotifications.map((n) => (
+              <TouchableOpacity
+                key={n.id}
+                style={[styles.userRow, !n.read && { backgroundColor: colors.chalk }]}
+                onPress={() => !n.read && markNotificationRead(n.id)}
+              >
+                <Avatar name={n.user?.name || "?"} size={40} bg={n.read ? colors.slate : colors.turf} />
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={{ fontWeight: "700", color: colors.ink }}>
+                    {t("admin.notificationBookingLine", n.user?.name || t("admin.unknownUser"), n.game?.title || t("admin.unknownGame"))}
+                  </Text>
+                  <Text style={{ color: colors.slate, fontSize: 12.5, marginTop: 2 }}>
+                    {n.game?.game_date} · {n.game?.game_time}
+                  </Text>
+                </View>
+                {!n.read && <View style={styles.unreadDot} />}
+              </TouchableOpacity>
+            ))}
+          </>
+        )}
+
+        {section === "users" && (
+          <>
+            <UserFilters f={usersFilter} />
+            {usersFilter.list.map((u) => (
+              <UserRow key={u.id} u={u} onPress={() => setSelectedUser(u)} />
+            ))}
+          </>
+        )}
 
         {section === "waivers" && (
           <View style={{ paddingHorizontal: spacing.lg, marginTop: 10 }}>
@@ -513,6 +617,7 @@ export default function AdminScreen({ navigation }) {
           <View style={styles.waEditCard}>
             <Text style={styles.rosterTitle}>{t("admin.whatsappGroupTitle")}</Text>
             <Text style={styles.rosterSub}>{t("admin.whatsappGroupSub")}</Text>
+            <Text style={[styles.rosterSub, { marginTop: 6, lineHeight: 16 }]}>{t("admin.announcementsHelp")}</Text>
             <TextInput
               style={styles.waInput}
               placeholder={t("admin.whatsappPlaceholder")}
@@ -546,6 +651,7 @@ export default function AdminScreen({ navigation }) {
           </View>
         ))}
       </ScrollView>
+      {selectedUser && <UserDetailModal user={selectedUser} onClose={() => setSelectedUser(null)} />}
     </SafeAreaView>
   );
 }
@@ -574,6 +680,7 @@ const styles = StyleSheet.create({
   statBox: { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, alignItems: "center" },
   statN: { fontWeight: "700", fontSize: 19, color: colors.turf },
   statL: { fontSize: 9.5, color: colors.slate, textTransform: "uppercase", marginTop: 2 },
+  unreadDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.turf },
   gameCard: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, borderRadius: 14, marginHorizontal: spacing.lg, marginTop: 14, overflow: "hidden" },
   gameImg: { width: "100%", height: 110 },
   noImg: { width: "100%", height: 70, backgroundColor: colors.turf, alignItems: "center", justifyContent: "center" },

@@ -3,7 +3,7 @@ import { View, Text, FlatList, TouchableOpacity, StyleSheet, Linking, Alert } fr
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useApp } from "../context/AppContext";
 import { colors, spacing } from "../theme/theme";
-import { Avatar, HeaderLogo } from "../components/Shared";
+import { Avatar, HeaderLogo, NotificationBell } from "../components/Shared";
 import { useLocale } from "../i18n/LocaleContext";
 
 export default function MessagesScreen({ navigation }) {
@@ -56,6 +56,7 @@ export default function MessagesScreen({ navigation }) {
         <TouchableOpacity onPress={handleManageBlocked} style={{ marginLeft: "auto" }}>
           <Text style={styles.blockedLink}>{t("messages.blockedLink", blockedNames.length)}</Text>
         </TouchableOpacity>
+        <NotificationBell navigation={navigation} style={{ marginLeft: 0 }} />
       </View>
       <FlatList
         data={conversations}
