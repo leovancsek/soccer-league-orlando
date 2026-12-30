@@ -76,7 +76,8 @@ export default function MessagesScreen({ navigation }) {
         ListEmptyComponent={<Text style={styles.empty}>{t("messages.empty")}</Text>}
         renderItem={({ item }) => {
           const blocked = blockedNames.includes(item.name);
-          const last = item.messages[item.messages.length - 1];
+          const msgs = item.messages || [];
+          const last = msgs.length ? msgs[msgs.length - 1] : null;
           return (
             <TouchableOpacity
               style={styles.row}
@@ -86,13 +87,13 @@ export default function MessagesScreen({ navigation }) {
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <View style={styles.rowTop}>
                   <Text style={styles.name}>{item.name}</Text>
-                  <Text style={styles.time}>{last.time}</Text>
+                  <Text style={styles.time}>{last ? last.time : ""}</Text>
                 </View>
                 <Text style={styles.game}>{item.game}</Text>
                 {blocked ? (
                   <Text style={styles.blockedBadge}>{t("messages.blockedBadge")}</Text>
                 ) : (
-                  <Text style={styles.preview} numberOfLines={1}>{last.from === "me" ? t("messages.youPrefix") : ""}{last.text}</Text>
+                  <Text style={styles.preview} numberOfLines={1}>{last ? `${last.from === "me" ? t("messages.youPrefix") : ""}${last.text}` : t("messages.noMessagesYet")}</Text>
                 )}
               </View>
               {!blocked && item.unread ? <View style={styles.dot} /> : null}

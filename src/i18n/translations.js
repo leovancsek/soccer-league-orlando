@@ -361,6 +361,7 @@ export const translations = {
       couldntUploadPhotoTitle: "Couldn't upload photo",
     },
     messages: {
+      noMessagesYet: "No messages yet — say hi!",
       title: "Messages",
       blockedLink: (n) => `Blocked (${n})`,
       noBlockedUsersTitle: "No blocked users",
@@ -755,6 +756,7 @@ export const translations = {
       couldntUploadPhotoTitle: "No se pudo subir la foto",
     },
     messages: {
+      noMessagesYet: "Aún no hay mensajes — ¡saluda!",
       title: "Mensajes",
       blockedLink: (n) => `Bloqueados (${n})`,
       noBlockedUsersTitle: "Sin usuarios bloqueados",
@@ -1149,6 +1151,7 @@ export const translations = {
       couldntUploadPhotoTitle: "Não foi possível enviar a foto",
     },
     messages: {
+      noMessagesYet: "Nenhuma mensagem ainda — diga oi!",
       title: "Mensagens",
       blockedLink: (n) => `Bloqueados (${n})`,
       noBlockedUsersTitle: "Nenhum usuário bloqueado",

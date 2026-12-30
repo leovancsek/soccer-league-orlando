@@ -53,7 +53,7 @@ export function AuthBackground({ children, logoHeight = 110 }) {
 }
 
 export function initials(name) {
-  return name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  return String(name || "?").trim().split(/\s+/).map((w) => w[0] || "").slice(0, 2).join("").toUpperCase() || "?";
 }
 
 export function HeaderLogo({ size = 30, style }) {
