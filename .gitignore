@@ -9,3 +9,11 @@ android/
 supabase/.temp/
 google-play-service-account.json
 .db-backups/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example
+dist-web/
+dist-cf/
